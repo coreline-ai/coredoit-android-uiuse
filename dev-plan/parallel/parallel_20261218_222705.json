@@ -1,0 +1,237 @@
+{
+  "schema": "parallel-dev-plan/v3",
+  "plan_id": "parallel_20261218_222705",
+  "created_at": "2026-12-18T22:27:05+09:00",
+  "purpose": "승인 기반 Android 고급 기능 5종",
+  "scope": [
+    "창 캡처 및 승인",
+    "한국어 OCR",
+    "전경 앱 전환",
+    "예약과 반복",
+    "로컬 추론 및 제안"
+  ],
+  "exclude": [
+    "무인 제어",
+    "외부 AI 권한 확대"
+  ],
+  "references": [
+    "dev-plan/implement_20261218_222141.md"
+  ],
+  "assessment": {
+    "decision": "COMMON_FIRST",
+    "reasons": [
+      "각 기능 필수. 계약 고정 후 가짜 입력으로 독립 테스트하고 장시간 모듈 구현을 3+2로 단축",
+      "shared contracts must be fixed before lane work begins"
+    ],
+    "semantic_blockers": [],
+    "shared_contracts": [
+      "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/advanced/"
+    ],
+    "coordination_risks": []
+  },
+  "common": {
+    "id": "COMMON",
+    "goal": "공통 프레임 및 실행 계약",
+    "write_paths": [
+      "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/advanced/",
+      "android/app/src/test/kotlin/com/coredoit/coredoit_android_use/advanced/",
+      "android/app/build.gradle.kts"
+    ],
+    "read_context": [
+      "README.md"
+    ],
+    "exclude_paths": [],
+    "depends_on": [],
+    "tests": [
+      "gradle :app:testDebugUnitTest"
+    ],
+    "required_capabilities": [
+      "Android Kotlin"
+    ],
+    "risk": "high"
+  },
+  "workstreams": [
+    {
+      "id": "WS-01",
+      "goal": "창 캡처 및 승인",
+      "write_paths": [
+        "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/capture/",
+        "android/app/src/test/kotlin/com/coredoit/coredoit_android_use/capture/"
+      ],
+      "read_context": [
+        "README.md"
+      ],
+      "exclude_paths": [],
+      "depends_on": [
+        "COMMON"
+      ],
+      "tests": [
+        "gradle :app:testDebugUnitTest --tests '*.capture.*'"
+      ],
+      "required_capabilities": [
+        "Android Kotlin"
+      ],
+      "risk": "high"
+    },
+    {
+      "id": "WS-02",
+      "goal": "한국어 OCR",
+      "write_paths": [
+        "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/vision/",
+        "android/app/src/test/kotlin/com/coredoit/coredoit_android_use/vision/"
+      ],
+      "read_context": [
+        "README.md"
+      ],
+      "exclude_paths": [],
+      "depends_on": [
+        "COMMON"
+      ],
+      "tests": [
+        "gradle :app:testDebugUnitTest --tests '*.vision.*'"
+      ],
+      "required_capabilities": [
+        "Android Kotlin"
+      ],
+      "risk": "high"
+    },
+    {
+      "id": "WS-03",
+      "goal": "전경 앱 전환",
+      "write_paths": [
+        "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/multiapp/",
+        "android/app/src/test/kotlin/com/coredoit/coredoit_android_use/multiapp/"
+      ],
+      "read_context": [
+        "README.md"
+      ],
+      "exclude_paths": [],
+      "depends_on": [
+        "COMMON"
+      ],
+      "tests": [
+        "gradle :app:testDebugUnitTest --tests '*.multiapp.*'"
+      ],
+      "required_capabilities": [
+        "Android Kotlin"
+      ],
+      "risk": "high"
+    },
+    {
+      "id": "WS-04",
+      "goal": "예약과 반복",
+      "write_paths": [
+        "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/automation/",
+        "android/app/src/test/kotlin/com/coredoit/coredoit_android_use/automation/"
+      ],
+      "read_context": [
+        "README.md"
+      ],
+      "exclude_paths": [],
+      "depends_on": [
+        "COMMON"
+      ],
+      "tests": [
+        "gradle :app:testDebugUnitTest --tests '*.automation.*'"
+      ],
+      "required_capabilities": [
+        "Android Kotlin"
+      ],
+      "risk": "high"
+    },
+    {
+      "id": "WS-05",
+      "goal": "로컬 추론 및 제안",
+      "write_paths": [
+        "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/localai/",
+        "android/app/src/test/kotlin/com/coredoit/coredoit_android_use/localai/"
+      ],
+      "read_context": [
+        "README.md"
+      ],
+      "exclude_paths": [],
+      "depends_on": [
+        "COMMON"
+      ],
+      "tests": [
+        "gradle :app:testDebugUnitTest --tests '*.localai.*'"
+      ],
+      "required_capabilities": [
+        "Android Kotlin"
+      ],
+      "risk": "high"
+    }
+  ],
+  "integration": {
+    "id": "INTEGRATION",
+    "goal": "Lead 연결과 회귀",
+    "write_paths": [
+      "lib/",
+      "test/",
+      "android/app/src/main/res/",
+      "android/app/src/main/AndroidManifest.xml",
+      "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/access/",
+      "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/engine/",
+      "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/mcp/",
+      "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/session/",
+      "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/integration/",
+      "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/MainActivity.kt",
+      "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/ControlApplication.kt",
+      "android/app/src/test/kotlin/com/coredoit/coredoit_android_use/integration/",
+      "README.md",
+      "dev-plan/implement_20261218_222141.md"
+    ],
+    "read_context": [
+      "README.md"
+    ],
+    "exclude_paths": [],
+    "depends_on": [
+      "WS-01",
+      "WS-02",
+      "WS-03",
+      "WS-04",
+      "WS-05"
+    ],
+    "tests": [
+      "flutter test",
+      "gradle :app:testDebugUnitTest"
+    ],
+    "required_capabilities": [
+      "Android Kotlin"
+    ],
+    "risk": "high"
+  },
+  "waves": [
+    {
+      "number": 0,
+      "units": [
+        "COMMON"
+      ]
+    },
+    {
+      "number": 1,
+      "units": [
+        "WS-01",
+        "WS-02",
+        "WS-03",
+        "WS-04",
+        "WS-05"
+      ]
+    },
+    {
+      "number": 2,
+      "units": [
+        "INTEGRATION"
+      ]
+    }
+  ],
+  "phases": [
+    "공통",
+    "1차 캡처 OCR 다중앱",
+    "2차 자동화 AI",
+    "통합"
+  ],
+  "compliance": {
+    "require_actual_model": false
+  }
+}
