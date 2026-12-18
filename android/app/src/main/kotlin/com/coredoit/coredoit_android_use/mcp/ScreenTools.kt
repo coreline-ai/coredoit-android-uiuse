@@ -53,7 +53,8 @@ private fun Snapshot.response() = result(buildJsonObject {
     }
 })
 
-fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = ActivityLog()) {
+fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = ActivityLog(),
+    inventory: () -> List<com.coredoit.coredoit_android_use.bridge.AppEntry> = { emptyList() }) {
     fun register(
         name: String,
         description: String,
@@ -118,10 +119,19 @@ fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = Activit
             engine.actionStatus()?.let { put("lastAction", it) }
         })
     }
-    register("list_apps", "List only the app authorized for this session.", emptyList()) {
+    register("list_apps", "List the target app. After separate tablet approval, also list unprotected launcher apps once. Only the target is controllable.", emptyList()) {
         val status = engine.status()
         result(buildJsonObject {
+            val extra = inventory()
+            if (extra.isNotEmpty()) put("targetPackage", status.packageName)
             putJsonArray("apps") {
+                for (app in extra) {
+                    if (app.protectedApp || app.fixed || app.packageName == status.packageName) continue
+                    addJsonObject {
+                        put("package", app.packageName)
+                        put("label", app.label)
+                    }
+                }
                 addJsonObject {
                     put("package", status.packageName)
                     put("label", status.label)

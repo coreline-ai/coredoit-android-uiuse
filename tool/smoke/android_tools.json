@@ -1,0 +1,229 @@
+{
+  "tools": [
+    {
+      "name": "android_status",
+      "inputSchema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "Read permissions and lastAction. After pending_approval check this status, never resend the action."
+    },
+    {
+      "name": "android_list_apps",
+      "inputSchema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "List only the app authorized for this session."
+    },
+    {
+      "name": "android_open_app",
+      "inputSchema": {
+        "properties": {
+          "package": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "package"
+        ],
+        "type": "object"
+      },
+      "description": "Launch only the authorized package. pending_approval requires local confirmation."
+    },
+    {
+      "name": "android_home",
+      "inputSchema": {
+        "properties": {
+          "snapshotId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshotId"
+        ],
+        "type": "object"
+      },
+      "description": "Navigate home from the authorized screen."
+    },
+    {
+      "name": "android_back",
+      "inputSchema": {
+        "properties": {
+          "snapshotId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshotId"
+        ],
+        "type": "object"
+      },
+      "description": "Navigate back from the authorized screen."
+    },
+    {
+      "name": "android_find",
+      "inputSchema": {
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "description": "Return all exact text or description matches. Do not guess among duplicates."
+    },
+    {
+      "name": "android_screen",
+      "inputSchema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "Read a fresh snapshot of the authorized screen."
+    },
+    {
+      "name": "android_wait",
+      "inputSchema": {
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "default": 3000
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "description": "Wait for an exact text match."
+    },
+    {
+      "name": "android_click",
+      "inputSchema": {
+        "properties": {
+          "snapshotId": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshotId",
+          "nodeId"
+        ],
+        "type": "object"
+      },
+      "description": "Click once using the latest snapshot. pending_approval requires local confirmation. Do not retry."
+    },
+    {
+      "name": "android_long_click",
+      "inputSchema": {
+        "properties": {
+          "snapshotId": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshotId",
+          "nodeId"
+        ],
+        "type": "object"
+      },
+      "description": "Long press a node with long_click using the latest snapshot."
+    },
+    {
+      "name": "android_swipe",
+      "inputSchema": {
+        "properties": {
+          "snapshotId": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down",
+              "left",
+              "right"
+            ]
+          }
+        },
+        "required": [
+          "snapshotId",
+          "nodeId",
+          "direction"
+        ],
+        "type": "object"
+      },
+      "description": "Swipe once within a scrollable node, in the specified finger direction."
+    },
+    {
+      "name": "android_type",
+      "inputSchema": {
+        "properties": {
+          "snapshotId": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshotId",
+          "nodeId",
+          "text"
+        ],
+        "type": "object"
+      },
+      "description": "Replace an input's contents without submitting. pending_approval requires local confirmation. Do not retry."
+    },
+    {
+      "name": "android_scroll",
+      "inputSchema": {
+        "properties": {
+          "snapshotId": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "forward",
+              "backward"
+            ]
+          }
+        },
+        "required": [
+          "snapshotId",
+          "nodeId",
+          "direction"
+        ],
+        "type": "object"
+      },
+      "description": "Scroll a list once. pending_approval requires local confirmation."
+    }
+  ]
+}

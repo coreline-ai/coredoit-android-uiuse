@@ -29,8 +29,9 @@ class McpScreenTest {
             override fun home() = Outcome("sent")
         }
         val log = com.coredoit.coredoit_android_use.session.ActivityLog()
+        val inventory = com.coredoit.coredoit_android_use.session.InventoryGrant { 0L }
         val server = LocalMcpServer(ControlEngine(port, { grants.active },
-            { grants.control && !readOnly }, commands = commands), log)
+            { grants.control && !readOnly }, commands = commands), log, inventory = { inventory.take("owner") })
         grants.start("com.coredoit.fixture",true)
         server.start(grants::authorize)
         try {
@@ -44,6 +45,14 @@ class McpScreenTest {
             assertEquals(JsonPrimitive(false), status["canControl"])
             val apps = client.call("list_apps").getValue("apps").jsonArray
             assertEquals(JsonPrimitive("com.coredoit.fixture"), apps.single().jsonObject["package"])
+            inventory.allow("owner", listOf(
+                com.coredoit.coredoit_android_use.bridge.AppEntry("org.extra", "Extra", false, false),
+                com.coredoit.coredoit_android_use.bridge.AppEntry("org.hidden", "Hidden", true, false)))
+            val shared = client.call("list_apps")
+            assertEquals(JsonPrimitive("com.coredoit.fixture"), shared["targetPackage"])
+            assertEquals(2, shared.getValue("apps").jsonArray.size)
+            assertFalse(shared.toString().contains("org.hidden"))
+            assertEquals(1, client.call("list_apps").getValue("apps").jsonArray.size)
             val open = """{"package":"com.coredoit.fixture"}"""
             assertEquals(JsonPrimitive("read_only"), client.call("open_app", open)["errorCode"])
             assertTrue(log.recent().first().endsWith("android_open_app 거부"))

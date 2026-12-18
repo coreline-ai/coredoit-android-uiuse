@@ -12,8 +12,58 @@ import io.flutter.embedding.engine.FlutterEngine
 class MainActivity : FlutterActivity(), ControlApi {
     private val runtime get() = application as ControlApplication
 
+    override fun onResume() {
+        super.onResume()
+        UsbApprovalProvider.foreground = this
+    }
+
+    override fun onPause() {
+        if (UsbApprovalProvider.foreground === this) {
+            UsbApprovalProvider.foreground = null
+            UsbApprovalProvider.dialog?.dismiss()
+        }
+        super.onPause()
+    }
+
+    private fun review(name: String, reply: io.flutter.plugin.common.MethodChannel.Result) {
+        val owner = runtime.inventoryOwner(name)
+        if (owner == null || !hasWindowFocus()) {
+            reply.error("expired", null, null)
+            return
+        }
+        runtime.listApps { result ->
+            val apps = result.getOrNull()?.filterNot { it.fixed || it.protectedApp }
+            if (apps.isNullOrEmpty() || isFinishing || isDestroyed || !hasWindowFocus() ||
+                runtime.inventoryOwner(name) != owner) {
+                reply.error("expired", null, null)
+                return@listApps
+            }
+            val message = "$name 서비스가 60초 이내에 한 번 조회할 수 있습니다. 보호된 앱은 제외됩니다. 제어 대상은 바뀌지 않습니다.\n\n" +
+                apps.joinToString("\n\n") { "${it.label}\n${it.packageName}" }
+            val box = android.app.AlertDialog.Builder(this)
+                .setTitle("앱 ${apps.size}개의 이름과 패키지명 공유")
+                .setMessage(message)
+                .setNegativeButton("취소", null)
+                .setPositiveButton("한 번 허용") { _, _ ->
+                    val ok = runtime.shareOnce(name, owner, apps)
+                    android.widget.Toast.makeText(this,
+                        if (ok) "60초 안에 AI에 앱 목록을 요청하세요." else "연결이 만료됐습니다.",
+                        android.widget.Toast.LENGTH_LONG).show()
+                }.create()
+            box.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            box.show()
+            box.getButton(android.app.AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
+            reply.success(null)
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        io.flutter.plugin.common.MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
+            "coredoit/inventory").setMethodCallHandler { call, reply ->
+            if (call.method == "review") review(call.arguments as? String ?: "", reply)
+            else reply.notImplemented()
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         ControlApi.setUp(flutterEngine.dartExecutor.binaryMessenger, this)
     }

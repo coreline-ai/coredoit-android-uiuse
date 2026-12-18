@@ -346,6 +346,11 @@ class _NetworkPanelState extends State<NetworkPanel> {
               ),
             ],
           ),
+        if (address != null && !public)
+          Text(
+            '같은 Tailnet에서 연결 요청을 보내세요. 두 화면의 6자리 번호가 같을 때만 승인하세요.',
+            style: label(13, color: muted),
+          ),
         if (address != null && public && !widget.status.control) ...[
           Text(
             '연결을 해제하면 승인한 클라이언트의 접근 권한도 회수됩니다.',
@@ -357,6 +362,25 @@ class _NetworkPanelState extends State<NetworkPanel> {
             const Divider(height: 24),
             Text('승인된 서비스', style: label(13, color: mint)),
             Text(client, style: label(16, weight: FontWeight.w600)),
+            TextButton.icon(
+              icon: const Icon(Icons.apps_rounded),
+              label: const Text('앱 목록 공유 검토'),
+              onPressed: disabled
+                  ? null
+                  : () async {
+                      try {
+                        await const MethodChannel(
+                          'coredoit/inventory',
+                        ).invokeMethod<void>('review', client);
+                      } on PlatformException {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('연결 상태를 확인하세요.')),
+                          );
+                        }
+                      }
+                    },
+            ),
             Text('권한을 회수해도 공개 주소와 세션은 유지됩니다.', style: label(13, color: muted)),
             Align(
               alignment: Alignment.centerLeft,

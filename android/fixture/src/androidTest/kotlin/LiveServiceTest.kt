@@ -157,6 +157,26 @@ class LiveServiceTest {
             }
         }
         check(seek("중지됨") != null) { "Session already active" }
+        if (usb && InstrumentationRegistry.getArguments().getString("manualApproval") == "once") {
+            if (seek("com.coredoit.fixture")?.isChecked != true) press("com.coredoit.fixture")
+            val writable = InstrumentationRegistry.getArguments().getString("fixtureControl") == "once"
+            if (seek("화면 제어 허용")?.isChecked != writable) press("화면 제어 허용")
+            val done = java.io.File(inst.targetContext.cacheDir, "approval.done")
+            done.delete()
+            try {
+                press("세션 시작")
+                check(seek("세션 중지") != null)
+                inst.sendStatus(0, android.os.Bundle().apply { putString("stage", "approval-ready") })
+                val end = android.os.SystemClock.elapsedRealtime() + 70000
+                while (!done.exists() && android.os.SystemClock.elapsedRealtime() < end) Thread.sleep(250)
+            } finally {
+                done.delete()
+                dashboard()
+                if (seek("세션 중지") != null) press("세션 중지")
+                if (writable && seek("화면 제어 허용")?.isChecked == true) press("화면 제어 허용")
+            }
+            return
+        }
         for (control in (if (usb) listOf(true) else listOf(false, true))) {
             if (seek("com.coredoit.fixture")?.isChecked != true) press("com.coredoit.fixture")
             if (seek("화면 제어 허용")?.isChecked != control) press("화면 제어 허용")
@@ -173,9 +193,14 @@ class LiveServiceTest {
                     val done = java.io.File(dir, "usb-fixture.done")
                     done.delete()
                     try {
-                        inst.targetContext.startActivity(Intent().setClassName("com.coredoit.fixture",
-                            "com.coredoit.fixture.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-                        ui.waitForIdle(700, 5000)
+                        ui.executeShellCommand(
+                            "am start -W -f 0x10008000 -n com.coredoit.fixture/.MainActivity"
+                        ).let { fd ->
+                            android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readBytes() }
+                        }
+                        val deadline = android.os.SystemClock.elapsedRealtime() + 5000
+                        while (ui.rootInActiveWindow?.packageName != "com.coredoit.fixture" &&
+                            android.os.SystemClock.elapsedRealtime() < deadline) Thread.sleep(150)
                         check(ui.rootInActiveWindow?.packageName == "com.coredoit.fixture")
                         key.writeText(temporary)
                         inst.sendStatus(0, android.os.Bundle().apply { putString("stage","usb-ready") })

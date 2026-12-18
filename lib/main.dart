@@ -265,6 +265,13 @@ class _DashboardState extends State<_Dashboard> {
         Text('세션은 10분 후 또는 화면이 꺼지면 종료됩니다.', style: label(13, color: muted)),
         if (active && _state?.funnel != true) ...[
           const SizedBox(height: 12),
+          if (!const bool.fromEnvironment('WIRELESS_ONLY')) ...[
+            Text(
+              'USB로 연결한 컴퓨터에서 Codex에 태블릿 연결을 요청하세요. 이 화면에서 승인하면 됩니다.',
+              style: label(13, color: muted),
+            ),
+            const SizedBox(height: 8),
+          ],
           Choice(
             _state?.token == null ? '토큰 보기' : '토큰 숨기기',
             _state?.token == null

@@ -1,4 +1,4 @@
-"""Project-local stdio to K8 MCP bridge. No device access until initialize."""
+"""Project-local stdio to K8 MCP bridge. No device access until android_connect."""
 import contextlib
 import json
 import os
@@ -21,8 +21,8 @@ ADB = [shutil.which("adb") or os.path.expanduser("~/.local/bin/adb"),
 FIX = ["run-as", "com.coredoit.fixture"]
 
 
-def adb(*args):
-    return subprocess.check_output(ADB + list(args), timeout=12, stdin=subprocess.DEVNULL,
+def adb(*args, timeout=12):
+    return subprocess.check_output(ADB + list(args), timeout=timeout, stdin=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL).decode().strip()
 
 
@@ -31,18 +31,30 @@ def check_device():
         raise RuntimeError("K8 required")
 
 
+class UsbClient(Client):
+    """Keep the MCP session across calls, never an idle forwarding socket."""
+
+    def request(self, method, params, request_id=None):
+        port = int(adb("forward", "tcp:0", "tcp:8787"))
+        try:
+            self.port = port
+            return super().request(method, params, request_id)
+        finally:
+            self.port = 0
+            adb("forward", "--remove", f"tcp:{port}")
+
+
 @contextlib.contextmanager
 def connect(token):
     if not re.fullmatch(r"[A-Za-z0-9_-]{22}", token):
-        raise RuntimeError("COREDOIT_MCP_TOKEN required")
+        raise RuntimeError("Invalid USB grant")
     check_device()
-    port = int(adb("forward", "tcp:0", "tcp:8787"))
+    client = UsbClient(0)
+    client.headers.update(Host="127.0.0.1:8787", Authorization="Bearer " + token)
     try:
-        client = Client(port)
-        client.headers.update(Host="127.0.0.1:8787", Authorization="Bearer " + token)
         yield client
     finally:
-        adb("forward", "--remove", f"tcp:{port}")
+        client.headers.clear()
 
 
 def serve(token):
@@ -129,6 +141,15 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--verify-fixture"]:
         verify()
     elif len(sys.argv) == 1:
-        serve(os.environ.pop("COREDOIT_MCP_TOKEN", ""))
+        if os.environ.get("COREDOIT_MCP_TOKEN"):
+            serve(os.environ.pop("COREDOIT_MCP_TOKEN"))
+        else:
+            from usb_session import Session, request_grant, serve_offline
+
+            def approve():
+                check_device()
+                return request_grant(adb)
+
+            serve_offline(Session(approve, connect))
     else:
         sys.exit(2)

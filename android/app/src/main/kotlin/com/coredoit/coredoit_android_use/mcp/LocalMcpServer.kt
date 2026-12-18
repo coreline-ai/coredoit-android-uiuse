@@ -26,6 +26,8 @@ class LocalMcpServer(
     private val engine: ControlEngine,
     private val log: ActivityLog = ActivityLog(),
     private val proof: BridgeProof? = null,
+    private val pair: (String) -> String? = { null },
+    private val inventory: () -> List<com.coredoit.coredoit_android_use.bridge.AppEntry> = { emptyList() },
     private val oauth: () -> com.coredoit.coredoit_android_use.oauth.OAuthService? = { null },
 ) {
     @Volatile private var shutdown: (() -> Unit)? = null
@@ -37,6 +39,20 @@ class LocalMcpServer(
         val engine = embeddedServer(CIO, host = "127.0.0.1", port = 8787) {
             intercept(ApplicationCallPipeline.Setup) {
                 val request = call.request
+                if (request.local.uri == "/internal/pair") {
+                    val headers = request.headers
+                    val value = headers.getAll("X-Coredoit-Proof")?.singleOrNull()
+                    val number = if (request.httpMethod.value == "POST" && value != null &&
+                        headers[HttpHeaders.Origin] == null && headers[HttpHeaders.Authorization] == null &&
+                        headers.getAll(HttpHeaders.Host) == listOf("127.0.0.1:8787"))
+                        proof?.pairing(value) else null
+                    val grant = number?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { pair(it) } }
+                    call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+                    if (grant == null) call.respond(HttpStatusCode.Forbidden)
+                    else call.respondBytes(grant.toByteArray(Charsets.US_ASCII))
+                    finish()
+                    return@intercept
+                }
                 val prefix = "/internal/proof/"
                 if (request.local.uri.startsWith(prefix)) {
                     val headers = request.headers
@@ -109,7 +125,7 @@ class LocalMcpServer(
                 ),
             ),
         )
-        server.registerScreenTools(engine, log)
+        server.registerScreenTools(engine, log, inventory)
         return server
     }
 }

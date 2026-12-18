@@ -238,8 +238,13 @@ func serve(ctx context.Context, dir string, key []byte, public bool) string {
 	route := handler(t)
 	if public {
 		route = publicHandler(t, host)
+	} else {
+		pairTransport := t.Clone()
+		pairTransport.ResponseHeaderTimeout = 33 * time.Second
+		defer pairTransport.CloseIdleConnections()
+		route = privatePair(route, pairTransport, key)
 	}
-	srv := &http.Server{Handler: route, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
+	srv := &http.Server{Handler: route, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 38 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
 	defer srv.Close()
 	if ctx.Err() != nil {
 		return ""

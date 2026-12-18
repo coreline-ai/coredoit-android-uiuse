@@ -59,7 +59,42 @@ class ControlApplication : Application() {
         }.also { oauth = it }
     }
 
+    private val inventory = com.coredoit.coredoit_android_use.session.InventoryGrant(SystemClock::elapsedRealtime)
+
+    fun inventoryOwner(name: String): String? {
+        val auth = currentOAuth() ?: return null
+        val owner = auth.accessId() ?: return null
+        return owner.takeIf { auth.clientName() == name && auth.accessId() == owner }
+    }
+
+    fun shareOnce(name: String, owner: String, apps: List<AppEntry>): Boolean {
+        if (inventoryOwner(name) != owner || !ControlService.ready()) return false
+        inventory.allow(owner, apps)
+        return true
+    }
+
+    @Volatile private var wireless: Pair<Tailnet.View, String>? = null
+
+    private fun approvePrivate(number: String): String? {
+        val view = tailnet.view
+        if (publicMode || view.state != "connected" || !tailnet.running) return null
+        val approved = UsbApprovalProvider.prompt(number).getString("grant") ?: return null
+        if (session.token != approved || publicMode || tailnet.view !== view || !tailnet.running) return null
+        val bytes = ByteArray(16).also(java.security.SecureRandom()::nextBytes)
+        val credential = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        wireless = view to credential
+        return credential
+    }
+
+    private fun privateAccess(header: String?): Boolean {
+        val (view, credential) = wireless ?: return false
+        return header != null && tailnet.running && view === tailnet.view &&
+            java.security.MessageDigest.isEqual(header.toByteArray(), "Bearer $credential".toByteArray())
+    }
+
     private fun closeNetwork() {
+        wireless = null
+        inventory.clear()
         actions.enable(false)
         val old = synchronized(pairingLock) {
             publicMode = false
@@ -244,10 +279,11 @@ class ControlApplication : Application() {
                 currentEngine = engine
                 activityLog = ActivityLog()
                 proof = BridgeProof { tailnet.running && granted() }
-                val next = LocalMcpServer(engine, activityLog, proof, ::currentOAuth)
+                val next = LocalMcpServer(engine, activityLog, proof, oauth = ::currentOAuth, pair = ::approvePrivate,
+                    inventory = { inventory.take(currentOAuth()?.accessId()) })
                 next.start { header ->
                     granted() && if (publicMode) currentOAuth()?.authorize(header) == true
-                    else session.authorize(header)
+                    else session.authorize(header) || privateAccess(header)
                 }
                 server = next
                 check(id == epoch.get() && ControlService.ready())

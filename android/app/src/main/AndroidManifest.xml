@@ -4,6 +4,10 @@
         android:label="Coredoit Android Use"
         android:name=".ControlApplication"
         android:icon="@mipmap/ic_launcher">
+        <provider android:name=".UsbApprovalProvider" android:enabled="${usbApprovalEnabled}"
+            android:authorities="${applicationId}.usb"
+            android:permission="android.permission.DUMP"
+            android:exported="true" />
         <service
             android:name=".access.ControlService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"

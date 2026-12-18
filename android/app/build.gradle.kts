@@ -12,7 +12,7 @@ val probeLibs = layout.buildDirectory.dir("generated/coredoitNetworkProbe/jniLib
 
 if (networkProbeEnabled) {
     val binary = networkSource.file("build/coredoit-tsnet-android-arm64").asFile
-    val expected = "9450cf3ecb651e884ddd031a59bb3f11ebafcb0107f13bd306b63367028ab7c9"
+    val expected = "8e47fd04ee9b5488fe0b7dce64980c219b5e5d894c48526a16df16c7d53eaa16"
     val stage = tasks.register<Sync>("stageCoredoitNetworkProbe") {
         inputs.property("expectedDigest", expected)
         inputs.file(binary)
@@ -54,6 +54,7 @@ android {
 
     buildFeatures { buildConfig = true }
     defaultConfig {
+        manifestPlaceholders["usbApprovalEnabled"] = (!networkProbeEnabled).toString()
         for (provider in listOf("GEMINI", "GROK")) {
             val id = project.findProperty("COREDOIT_${provider}_ID")?.toString().orEmpty()
             val redirect = project.findProperty("COREDOIT_${provider}_REDIRECT")?.toString().orEmpty()
