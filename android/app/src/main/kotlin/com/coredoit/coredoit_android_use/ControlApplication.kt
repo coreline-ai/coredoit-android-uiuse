@@ -1,5 +1,8 @@
 package com.coredoit.coredoit_android_use
 
+import com.coredoit.coredoit_android_use.integration.LocalFeatures
+import com.coredoit.coredoit_android_use.advanced.Feature
+import com.coredoit.coredoit_android_use.advanced.Grant
 import com.coredoit.coredoit_android_use.session.ActivityLog
 import android.app.Application
 import com.coredoit.coredoit_android_use.oauth.Provider
@@ -26,6 +29,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 class ControlApplication : Application() {
+    @Volatile private var local: LocalFeatures? = null
     @Volatile private var activityLog = ActivityLog()
     private val tailnet by lazy {
         Tailnet(File(applicationInfo.nativeLibraryDir, "libcoredoit_tsnet.so"),
@@ -143,7 +147,7 @@ class ControlApplication : Application() {
         val pending = auth?.pending()
         val item = if (active) actions.pending() else null
         return ControlStatus(ControlService.connected, active, active && session.control,
-            if (active && reveal) session.token else null, if (active) session.target else null, activityLog.recent(),
+            if (active && reveal) session.token else null, if (active) local?.active ?: session.target else null, activityLog.recent(),
             network.state, if (active) network.url else null, publicMode, pending?.id, pending?.name,
             active && actions.enabled(), item?.id, item?.summary,
             if (active && publicMode) tailnet.dnsState else null,
@@ -172,6 +176,7 @@ class ControlApplication : Application() {
         networkAction(callback) {
             check(id == epoch.get() && status(false).active && tailnet.view.state == "idle")
             check(selected?.let(catalog::valid) == true)
+            check(local == null)
             check(!funnel || !session.control)
             publicMode = funnel
             try {
@@ -238,6 +243,7 @@ class ControlApplication : Application() {
 
     // Only the single session worker creates and closes the transport.
     private fun closeServer() {
+        local = null
         currentEngine = null
         proof = null
         closeNetwork()
@@ -247,7 +253,8 @@ class ControlApplication : Application() {
         server = null
     }
 
-    fun start(target: String, control: Boolean, callback: (Result<ControlStatus>) -> Unit) {
+    fun start(target: String, control: Boolean, callback: (Result<ControlStatus>) -> Unit,
+              features: Set<Feature> = emptySet(), extra: Set<String> = emptySet()) {
         val id = epoch.incrementAndGet()
         worker.execute {
             val result = runCatching {
@@ -270,16 +277,34 @@ class ControlApplication : Application() {
                     }
                     valid && epoch.get() == id
                 }
+                check(control || features.none { it in setOf(Feature.SWITCH, Feature.REPEAT, Feature.AI) })
+                check((Feature.SWITCH in features) == extra.isNotEmpty() && target !in extra && extra.size <= 2)
+                val extension = if (features.isEmpty()) null else {
+                    val targets = extra.associateWith(catalog::resolve) + (target to app)
+                    val grant = Grant(targets.keys, features, SystemClock.elapsedRealtime() + 600_000)
+                    LocalFeatures(grant, targets, target, granted, catalog::valid, bind = { next ->
+                        val port = AndroidScreenPort(next.name)
+                        val read = { granted() && catalog.valid(next) }
+                        val write = { read() && session.control }
+                        ControlService.bindPort(port)
+                        ControlEngine(port, read, write, next.name, next.label, PlatformCommands(next, write))
+                    }, revoke = {
+                        if (epoch.compareAndSet(id, id + 1)) worker.execute {
+                            if (selected === app) { session.stop(); closeServer() }
+                        }
+                    })
+                }
+                local = extension
                 val writable = { granted() && session.control }
                 val port = AndroidScreenPort(target)
-                ControlService.bindPort(port)
-                val engine = ControlEngine(port, granted, writable, target, app.label,
+                if (extension == null) ControlService.bindPort(port)
+                val engine = extension?.engine ?: ControlEngine(port, granted, writable, target, app.label,
                     PlatformCommands(app, writable), actions,
                     approvedLaunch = { valid -> PlatformCommands(app) { granted() && valid() }.open() })
                 currentEngine = engine
                 activityLog = ActivityLog()
                 proof = BridgeProof { tailnet.running && granted() }
-                val next = LocalMcpServer(engine, activityLog, proof, oauth = ::currentOAuth, pair = ::approvePrivate,
+                val next = LocalMcpServer(engine, activityLog, proof, local = extension, oauth = ::currentOAuth, pair = ::approvePrivate,
                     inventory = { inventory.take(currentOAuth()?.accessId()) })
                 next.start { header ->
                     granted() && if (publicMode) currentOAuth()?.authorize(header) == true
@@ -299,6 +324,28 @@ class ControlApplication : Application() {
                 runCatching { closeServer() }
             }
             main.post { callback(result) }
+        }
+    }
+
+    fun localOptions() = local?.takeIf { session.active }?.let { ext ->
+        Feature.entries.filter(ext::has).map { it.name }
+    }.orEmpty()
+
+    fun runLocal(feature: Feature, count: Int, goal: String, pkg: String) {
+        val ext = checkNotNull(local)
+        check(feature in setOf(Feature.AI, Feature.REPEAT) && ext.has(feature) && session.control)
+        val log = activityLog
+        check(pkg == ext.active)
+        check(if (feature == Feature.REPEAT) count in 1..10 else goal.isNotBlank() && goal.length <= 128)
+        check(ext.queue())
+        actionWorker.execute {
+            val ok = runCatching { ext.perform(this, feature, count, goal, pkg) }.isSuccess
+            log.record(feature.name.lowercase(), if (ok) ActivityLog.Result.OK else ActivityLog.Result.FAILED)
+            main.post {
+                if (local === ext) android.widget.Toast.makeText(this,
+                    if (ok) "기기 작업 완료" else "작업 중단 · 화면과 모델 설정을 확인하세요",
+                    android.widget.Toast.LENGTH_LONG).show()
+            }
         }
     }
 

@@ -103,6 +103,8 @@ class ControlEngine(
         }
     }
 
+    fun consumeForCapture(id: String): Snapshot = exclusive { Snapshot(id, consume(id)) }
+
     fun screen(): Snapshot = exclusive { publish(read()) }
 
     fun waitFor(text: String, timeoutMs: Long = 3000L): Snapshot {

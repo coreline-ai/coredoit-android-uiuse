@@ -1,0 +1,139 @@
+package com.coredoit.coredoit_android_use.integration
+
+import android.os.SystemClock
+import com.coredoit.coredoit_android_use.access.*
+import com.coredoit.coredoit_android_use.advanced.*
+import com.coredoit.coredoit_android_use.capture.WindowCapture
+import com.coredoit.coredoit_android_use.vision.OcrEngine
+import com.coredoit.coredoit_android_use.multiapp.AppSwitcher
+import com.coredoit.coredoit_android_use.engine.ControlEngine
+import com.coredoit.coredoit_android_use.engine.contract.*
+import com.coredoit.coredoit_android_use.session.*
+import java.util.concurrent.atomic.AtomicBoolean
+
+class LocalFeatures(
+    private val grant: Grant,
+    private val targets: Map<String, AppCatalog.Target>,
+    initial: String,
+    private val live: () -> Boolean,
+    private val permitted: (AppCatalog.Target) -> Boolean,
+    private val bind: (AppCatalog.Target) -> ControlEngine,
+    private val revoke: () -> Unit,
+) {
+    private val busy = AtomicBoolean()
+    private val switcher = AppSwitcher(grant.apps, initial)
+    @Volatile var active = initial
+        private set
+    @Volatile var engine = bind(targets.getValue(initial))
+        private set
+
+    fun alternatives() = targets.values.filter { it.name != active && permitted(it) }
+
+    fun has(feature: Feature) = feature in grant.features
+    fun <T> serial(block: () -> T): T {
+        if (!busy.compareAndSet(false, true)) throw Refused("busy")
+        try {
+            if (!live()) throw Refused("cancelled")
+            val result = block()
+            if (!live()) throw Refused("cancelled")
+            return result
+        } finally { busy.set(false) }
+    }
+
+    private fun valid(feature: Feature, pkg: String) = live() &&
+        grant.allows(grant, feature, pkg, SystemClock.elapsedRealtime()) &&
+        permitted(targets.getValue(pkg))
+
+    fun switchTo(pkg: String) {
+        if (!valid(Feature.SWITCH, pkg) || active == pkg) throw Refused("blocked_app")
+        val next = targets.getValue(pkg)
+        val ok = { valid(Feature.SWITCH, pkg) }
+        try {
+            val sent = switcher.switchTo(pkg, ok,
+                { PlatformCommands(next, ok).open().outcome == "sent" },
+                { ControlService.instance?.rootInActiveWindow?.packageName?.toString() })
+            if (!sent || !ok()) throw Refused("transition_failed")
+            val fresh = bind(next)
+            fresh.screen()
+            active = pkg
+            engine = fresh
+        } catch (e: Exception) {
+            revoke()
+            throw Refused("transition_failed")
+        }
+    }
+
+    fun <T> capture(id: String, feature: Feature, output: (Frame, List<Line>) -> T): T {
+        val pkg = active
+        val ok = { valid(feature, pkg) && active == pkg }
+        if (!ok()) throw Refused("cancelled")
+        val snapshot = engine.consumeForCapture(id)
+        val service = ControlService.instance ?: throw Refused("not_ready")
+        val frame = WindowCapture.capture(service, snapshot, ok)
+        try {
+            val lines = if (feature == Feature.OCR) OcrEngine.recognize(frame, ok) else emptyList()
+            val kind = if (feature == Feature.OCR) "인식한 문자" else "화면 이미지"
+            review("$kind 전송", "$pkg\n로컬 MCP 클라이언트에 전송합니다. 민감한 정보가 보이면 거절하세요.",
+                frame.bitmap, ok)
+            if (!ok() || service.rootInActiveWindow?.packageName?.toString() != pkg)
+                throw Refused("cancelled")
+            val result = output(frame, lines)
+            if (!ok()) throw Refused("cancelled")
+            return result
+        } finally { frame.bitmap.recycle() }
+    }
+
+    private val runner = com.coredoit.coredoit_android_use.automation.TaskRunner()
+    private val queued = AtomicBoolean()
+    fun queue() = queued.compareAndSet(false, true)
+
+    fun perform(context: android.content.Context, feature: Feature, count: Int, goal: String, pkg: String) {
+        try {
+            serial {
+                val ok = { active == pkg && valid(feature, pkg) && !Thread.currentThread().isInterrupted }
+                check(ok() && engine.openApp(pkg).outcome == "sent")
+                // Wait for the launched app, not a fixed delay against the manager screen.
+                val deadline = SystemClock.elapsedRealtime() + 5000
+                while (ok() && SystemClock.elapsedRealtime() < deadline) {
+                    if (runCatching { engine.screen() }.isSuccess) break
+                    Thread.sleep(100)
+                }
+                check(ok())
+                if (feature == Feature.REPEAT) {
+                    check(runner.run(java.util.UUID.randomUUID().toString(), count, ok) {
+                        val snapshot = engine.screen()
+                        val area = snapshot.screen.nodes.singleOrNull { "scroll" in it.actions }
+                        if (area == null || snapshot.screen.truncated || !ok()) false
+                        else {
+                            val result = engine.execute(Command("scroll", snapshot.snapshotId, area.id, "forward"))
+                            Thread.sleep(600)
+                            result.outcome == "sent"
+                        }
+                    })
+                } else {
+                    check(feature == Feature.AI && goal.isNotBlank())
+                    val snapshot = engine.screen()
+                    val lines = if (has(Feature.OCR)) {
+                        val frame = WindowCapture.capture(checkNotNull(ControlService.instance), snapshot, ok)
+                        try { OcrEngine.recognize(frame, ok) } finally { frame.bitmap.recycle() }
+                    } else emptyList()
+                    val proposal = com.coredoit.coredoit_android_use.localai.LocalModel.propose(
+                        context, goal, snapshot, lines, ok)
+                    if (proposal.action == "stop") return@serial
+                    val node = snapshot.screen.nodes.single { it.id == proposal.nodeId }
+                    val action = proposal.action
+                    check(action in setOf("click", "scroll") && action in node.actions && ok())
+                    val label = node.text.ifBlank { node.description }.ifBlank { node.resource }
+                    check(label.isNotBlank() && label.length <= 100 && label.none {
+                        it.isISOControl() || it.category == CharCategory.FORMAT
+                    })
+                    review("기기 AI 제안 · $action", "$pkg\n$label\n${node.bounds}", null, ok)
+                    val fresh = engine.screen()
+                    check(ok() && snapshot.screen.copy(revision = 0) == fresh.screen.copy(revision = 0))
+                    val cmd = Command(action, fresh.snapshotId, node.id, if (action == "scroll") "forward" else "")
+                    check(engine.execute(cmd).outcome == "sent")
+                }
+            }
+        } finally { queued.set(false) }
+    }
+}

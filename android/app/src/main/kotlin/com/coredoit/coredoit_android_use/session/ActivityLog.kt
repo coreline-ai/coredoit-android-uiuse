@@ -10,7 +10,7 @@ class ActivityLog {
     private val events = ArrayDeque<String>()
     private val time = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT)
     private val tools = setOf("status", "list_apps", "screen", "find", "wait", "click", "type",
-        "scroll", "open_app", "home", "back", "long_click", "swipe")
+        "scroll", "open_app", "home", "back", "long_click", "swipe", "switch_app", "screenshot", "ocr", "repeat", "ai")
 
     @Synchronized fun record(tool: String, result: Result) {
         if (tool !in tools) return

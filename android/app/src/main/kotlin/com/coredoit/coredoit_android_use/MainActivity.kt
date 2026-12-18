@@ -1,5 +1,7 @@
 package com.coredoit.coredoit_android_use
 
+import com.coredoit.coredoit_android_use.advanced.Feature
+import com.coredoit.coredoit_android_use.automation.Reminders
 import android.content.Intent
 import com.coredoit.coredoit_android_use.bridge.AppEntry
 import android.provider.Settings
@@ -59,6 +61,42 @@ class MainActivity : FlutterActivity(), ControlApi {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        io.flutter.plugin.common.MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
+            "coredoit/local").setMethodCallHandler { call, reply ->
+            try {
+                check((call.method == "features" || hasWindowFocus()) && !isFinishing)
+                when (call.method) {
+                    "features" -> reply.success(runtime.localOptions())
+                    "start" -> {
+                        check(!runtime.status(false).active)
+                        val features = call.argument<List<String>>("features")!!.map(Feature::valueOf).toSet()
+                        runtime.start(call.argument<String>("target")!!, call.argument<Boolean>("control")!!,
+                            { result -> result.fold({ reply.success(null) }, { reply.error("failed", null, null) }) },
+                            features, call.argument<List<String>>("apps")!!.toSet())
+                    }
+                    "run" -> {
+                        runtime.runLocal(Feature.valueOf(call.argument<String>("feature")!!),
+                            call.argument<Int>("count")!!, call.argument<String>("goal")!!,
+                            call.argument<String>("target")!!)
+                        reply.success(null)
+                    }
+                    "cancel" -> { Reminders.cancel(this); reply.success(null) }
+                    "schedule" -> {
+                        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != 0) {
+                            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 904)
+                            reply.error("permission", null, null)
+                        } else {
+                            check(getSystemService(android.app.NotificationManager::class.java)!!.areNotificationsEnabled())
+                            Reminders.schedule(this, call.argument<String>("name")!!, call.argument<Int>("hour")!!,
+                                call.argument<Int>("minute")!!, call.argument<List<Int>>("days")!!.toSet())
+                            reply.success(null)
+                        }
+                    }
+                    else -> reply.notImplemented()
+                }
+            } catch (_: Exception) { reply.error("failed", null, null) }
+        }
         io.flutter.plugin.common.MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
             "coredoit/inventory").setMethodCallHandler { call, reply ->
             if (call.method == "review") review(call.arguments as? String ?: "", reply)

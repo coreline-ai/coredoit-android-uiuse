@@ -1,5 +1,9 @@
 package com.coredoit.coredoit_android_use.mcp
 
+import com.coredoit.coredoit_android_use.integration.LocalFeatures
+import com.coredoit.coredoit_android_use.advanced.Feature
+import com.coredoit.coredoit_android_use.capture.WindowCapture
+import io.modelcontextprotocol.kotlin.sdk.types.ImageContent
 import com.coredoit.coredoit_android_use.session.ActivityLog
 import com.coredoit.coredoit_android_use.engine.ControlEngine
 import com.coredoit.coredoit_android_use.engine.contract.Command
@@ -54,13 +58,14 @@ private fun Snapshot.response() = result(buildJsonObject {
 })
 
 fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = ActivityLog(),
-    inventory: () -> List<com.coredoit.coredoit_android_use.bridge.AppEntry> = { emptyList() }) {
+    inventory: () -> List<com.coredoit.coredoit_android_use.bridge.AppEntry> = { emptyList() },
+    local: LocalFeatures? = null) {
     fun register(
         name: String,
         description: String,
         fields: List<String>,
         action: Boolean = false,
-        invoke: (JsonObject) -> CallToolResult,
+        invoke: ControlEngine.(JsonObject) -> CallToolResult,
     ) {
         val requiredFields = fields - "timeoutMs"
         val properties = buildJsonObject {
@@ -91,7 +96,9 @@ fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = Activit
                 try {
                     val args = request.params.arguments ?: buildJsonObject {}
                     if (!args.keys.containsAll(requiredFields) || !fields.containsAll(args.keys)) invalid()
-                    invoke(args).also {
+                    val response = if (local == null) engine.invoke(args)
+                        else local.serial { local.engine.invoke(args) }
+                    response.also {
                         if (action && (it.content.firstOrNull() as? TextContent)?.text
                                 ?.contains("pending_approval") == true) outcome = ActivityLog.Result.PENDING
                         else if (it.isError != true) outcome = ActivityLog.Result.OK
@@ -102,6 +109,8 @@ fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = Activit
                     outcome = ActivityLog.Result.DENIED
                     if (action) Outcome("not_sent", e.code).response()
                     else result(buildJsonObject { put("errorCode", e.code) }, error = true)
+                } catch (_: Exception) {
+                    result(buildJsonObject { put("errorCode", "request_failed") }, error = true)
                 } finally {
                     log.record(name, outcome)
                 }
@@ -109,22 +118,58 @@ fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = Activit
         }
     }
 
+    if (local?.has(Feature.IMAGE) == true)
+        register("screenshot", "Share one preview-approved JPEG from a fresh snapshot.", listOf("snapshotId")) {
+            val id = it.string("snapshotId")
+            local.capture(id, Feature.IMAGE) { frame, _ ->
+                val data = java.util.Base64.getEncoder().encodeToString(WindowCapture.jpeg(frame))
+                CallToolResult(content = listOf(TextContent(buildJsonObject { put("frameId", id) }.toString()),
+                    ImageContent(data = data, mimeType = "image/jpeg")))
+            }
+        }
+    if (local?.has(Feature.OCR) == true)
+        register("ocr", "Read approved Korean and English lines in window pixels.", listOf("snapshotId")) {
+            val id = it.string("snapshotId")
+            local.capture(id, Feature.OCR) { _, lines ->
+                result(buildJsonObject {
+                    put("frameId", id)
+                    putJsonArray("lines") {
+                        for (line in lines) addJsonObject {
+                            put("text", line.text)
+                            put("left", line.left); put("top", line.top)
+                            put("right", line.right); put("bottom", line.bottom)
+                        }
+                    }
+                })
+            }
+        }
+    if (local?.has(Feature.SWITCH) == true)
+        register("switch_app", "Switch to another device-approved package. Read a new snapshot.", listOf("package"), true) {
+            local.switchTo(it.string("package"))
+            Outcome("sent").response()
+        }
     register("status", "Read permissions and lastAction. After pending_approval check this status, never resend the action.", emptyList()) {
-        val status = engine.status()
+        val status = this.status()
         result(buildJsonObject {
             put("package", status.packageName)
             put("label", status.label)
             put("canControl", status.canControl)
-            put("canRequestActions", engine.canRequestActions())
-            engine.actionStatus()?.let { put("lastAction", it) }
+            put("canRequestActions", this@register.canRequestActions())
+            this@register.actionStatus()?.let { put("lastAction", it) }
         })
     }
-    register("list_apps", "List the target app. After separate tablet approval, also list unprotected launcher apps once. Only the target is controllable.", emptyList()) {
-        val status = engine.status()
+    register("list_apps", "List current app and local approved switch targets. Separate remote inventory approval does not grant control.", emptyList()) {
+        val status = this.status()
         result(buildJsonObject {
             val extra = inventory()
-            if (extra.isNotEmpty()) put("targetPackage", status.packageName)
+            val alternatives = local?.alternatives().orEmpty()
+            if (extra.isNotEmpty() || alternatives.isNotEmpty()) put("targetPackage", status.packageName)
             putJsonArray("apps") {
+                for (app in alternatives) addJsonObject {
+                    put("package", app.name)
+                    put("label", app.label)
+                    put("canSwitch", true)
+                }
                 for (app in extra) {
                     if (app.protectedApp || app.fixed || app.packageName == status.packageName) continue
                     addJsonObject {
@@ -140,23 +185,23 @@ fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = Activit
         })
     }
     register("open_app", "Launch only the authorized package. pending_approval requires local confirmation.", listOf("package"), action = true) {
-        engine.openApp(it.string("package")).response()
+        this.openApp(it.string("package")).response()
     }
     for (name in listOf("home", "back")) {
         register(name, "Navigate $name from the authorized screen.", listOf("snapshotId"), action = true) {
             val id = it.string("snapshotId")
             if (id.isBlank()) invalid()
-            engine.navigate(id, home = name == "home").response()
+            this.navigate(id, home = name == "home").response()
         }
     }
     register("find", "Return all exact text or description matches. Do not guess among duplicates.", listOf("text")) {
-        engine.find(it.string("text")).response()
+        this.find(it.string("text")).response()
     }
     register("screen", "Read a fresh snapshot of the authorized screen.", emptyList()) {
-        engine.screen().response()
+        this.screen().response()
     }
     register("wait", "Wait for an exact text match.", listOf("text", "timeoutMs")) {
-        engine.waitFor(it.string("text"), it.timeout()).response()
+        this.waitFor(it.string("text"), it.timeout()).response()
     }
     fun mutation(name: String, description: String, field: String? = null) {
         register(name, description, listOfNotNull("snapshotId", "nodeId", field), action = true) { args ->
@@ -166,7 +211,7 @@ fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = Activit
             val value = field?.let { args.string(it) }.orEmpty()
             if (name == "swipe" && value !in SWIPE_DIRECTIONS) invalid()
             if (name == "scroll" && value != "forward" && value != "backward") invalid()
-            engine.execute(Command(name, snapshotId, nodeId, value)).response()
+            this.execute(Command(name, snapshotId, nodeId, value)).response()
         }
     }
     mutation("click", "Click once using the latest snapshot. pending_approval requires local confirmation. Do not retry.")

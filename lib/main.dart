@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'control.g.dart';
 import 'app_picker.dart';
 import 'panel.dart';
+import 'local_features.dart';
 import 'network_panel.dart';
 
 const _fixture = 'com.coredoit.fixture';
@@ -36,6 +37,7 @@ class _DashboardState extends State<_Dashboard> {
   late final Timer _timer;
   ControlStatus? _state;
   String? _selected;
+  List<String> _features = [];
   Map<String, AppEntry> _apps = {};
   bool _appsFailed = false;
   int _appsVersion = 0;
@@ -73,6 +75,19 @@ class _DashboardState extends State<_Dashboard> {
     super.dispose();
   }
 
+  Future<void> _restoreLocal(ControlStatus status) async {
+    try {
+      final values = await localChannel.invokeListMethod<String>('features');
+      if (mounted && identical(_state, status) && values != null) {
+        setState(() => _features = values);
+      }
+    } on MissingPluginException {
+      // Older native shells provide only the standard session.
+    } on PlatformException {
+      // Native permission checks remain authoritative.
+    }
+  }
+
   Future<void> _refresh({bool reveal = false}) async {
     if (!_visible) return;
     final version = ++_version;
@@ -81,8 +96,10 @@ class _DashboardState extends State<_Dashboard> {
     }
     try {
       final status = await widget.api.getStatus(reveal);
+      final reattached = status.active && _state?.active != true;
       if (!mounted || version != _version || !_visible) return;
       setState(() {
+        if (!status.active) _features = [];
         if (_state?.active == true && !status.active) {
           _control = false;
           _selected = null;
@@ -91,6 +108,7 @@ class _DashboardState extends State<_Dashboard> {
         _state = status;
         _loading = false;
       });
+      if (reattached && _features.isEmpty) unawaited(_restoreLocal(status));
     } on Exception catch (error) {
       if (error is! PlatformException && error is! MissingPluginException) {
         rethrow;
@@ -147,6 +165,29 @@ class _DashboardState extends State<_Dashboard> {
       if (result != null) _selected = result;
     });
     await _loadApps();
+  }
+
+  Future<void> _advanced() async {
+    final app = _apps[_selected];
+    if (app == null || app.fixed || app.protectedApp || _busy) return;
+    final control = _control;
+    final options = await localOptions(context, app, control, _apps.values);
+    if (!mounted ||
+        !_visible ||
+        options == null ||
+        _busy ||
+        _state?.active == true ||
+        _state?.connected != true ||
+        _selected != app.packageName ||
+        _control != control) {
+      return;
+    }
+    await _act(() async {
+      await localChannel.invokeMethod<void>('start', options);
+      _features = options['features']! as List<String>;
+      _control = false;
+      _selected = null;
+    });
   }
 
   Future<void> _start() async {
@@ -399,6 +440,29 @@ class _DashboardState extends State<_Dashboard> {
             highlight: true,
             onPressed: canStart ? _start : null,
           ),
+          TextButton(
+            onPressed: canStart ? _advanced : null,
+            child: const Text('로컬 고급 세션 시작'),
+          ),
+          TextButton(
+            onPressed: enabled
+                ? () => localOperation(context, 'schedule')
+                : null,
+            child: const Text('작업 알림 예약·삭제'),
+          ),
+        ] else if (_features.isNotEmpty) ...[
+          const Text('로컬 고급 세션 · 원격 연결 꺼짐'),
+          if (_features.contains('REPEAT'))
+            TextButton(
+              onPressed: () =>
+                  localOperation(context, 'REPEAT', target: package),
+              child: const Text('스크롤 반복 실행'),
+            ),
+          if (_features.contains('AI'))
+            TextButton(
+              onPressed: () => localOperation(context, 'AI', target: package),
+              child: const Text('기기 AI에 요청'),
+            ),
         ],
       ],
     );
@@ -487,7 +551,8 @@ class _DashboardState extends State<_Dashboard> {
                         SizedBox(height: gap),
                         session,
                         if (_state != null) ...[
-                          if (_state!.networkState != null) ...[
+                          if (_state!.networkState != null &&
+                              _features.isEmpty) ...[
                             SizedBox(height: gap),
                             NetworkPanel(
                               key: ValueKey(active),

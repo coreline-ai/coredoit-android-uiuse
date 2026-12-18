@@ -153,3 +153,20 @@ coredoit_tablet_adb shell am instrument -w -e device true -e rounds 10 com.cored
 공개 연결은 기본 읽기 전용이다. OAuth에서 `phone:read phone:request`를 함께 승인한 경우에만 **클릭·입력 요청 허용**을 켤 수 있다. 요청마다 태블릿에서 대상과 내용을 확인한다. 선택 앱 실행은 승인 즉시 요청한다. 클릭, 입력, 스크롤은 승인 후 10초 이내에 같은 앱 화면으로 돌아가야 한다. `pending_approval` 응답은 실행 완료를 뜻하지 않는다. 승인 대기 중에 자동으로 다시 요청하지 않는다.
 
 ChatGPT는 고정 클라이언트와 https://chatgpt.com/oauth/client.json 메타데이터 검증을 지원한다. Claude는 고정 클라이언트와 [공식 메타데이터](https://claude.ai/oauth/mcp-oauth-client-metadata)를 지원한다. Gemini와 Grok은 각 서비스가 직접 발급한 공개 클라이언트 ID와 정확한 HTTPS 콜백을 확인한 경우에만 Gradle 프로젝트 속성 `COREDOIT_GEMINI_ID`, `COREDOIT_GEMINI_REDIRECT` 또는 `COREDOIT_GROK_ID`, `COREDOIT_GROK_REDIRECT` 쌍을 설정한다. 비밀키를 넣지 않는다. 이 설정만으로 서비스 호환성을 보장하지 않는다.
+
+## 로컬 고급 세션 (실험용)
+일반 **세션 시작**은 기존 도구 13개를 유지한다. **로컬 고급 세션 시작**에서는 이번에 필요한 기능만 선택한다. 고급 세션의 Tailnet·Funnel 연결은 차단된다. USB 인증 토큰을 가진 클라이언트는 승인한 앱 전체를 대상으로 작업할 수 있다.
+
+| 추가 도구 | 호출과 제한 |
+|---|---|
+| android_screenshot | android_screen 직후 snapshotId로 요청. 기기에서 미리보기 승인 후 JPEG와 frameId 반환 |
+| android_ocr | 별도 새 snapshotId 필요. 기기에서 승인 후 한글·영문과 창 기준 픽셀 좌표 반환 |
+| android_switch_app | 제어 허용 후 추가 앱 최대 두 개 선택. android_list_apps의 canSwitch 대상 package로 전환한 뒤 새 화면 조회. 전환 실패 시 세션 종료 가능 |
+
+캡처와 OCR은 Android 14 이상에서 승인한 단일 창만 지원한다. 시스템 바 등 다른 창이 겹치거나 민감 화면으로 판단하면 거부될 수 있다. 전송 전 화면을 직접 확인한다. 승인 대기 시간은 최대 60초이며 요청이 끝나면 새 스냅샷을 발급받는다.
+
+- **작업 알림 예약·삭제**: 한 개의 요일·시각 알림을 교체하거나 삭제한다. Android 알림 권한을 처음 허용한 후 다시 저장한다. 예약은 자동 제어를 시작하지 않는다. 알림을 열고 새 세션을 승인한다.
+- **스크롤 반복 실행**: 제어와 반복을 선택하고 활성 앱의 유일한 스크롤 영역을 1~10회 앞으로 이동한다. 새 화면에서 대상이 불분명해지면 중지한다.
+- **기기 AI에 요청**: arm64에서 MediaPipe 호환 모델을 앱 내부 files/model.task에, 신뢰할 수 있는 SHA-256 값(16진수만)을 files/model.sha256에 별도 배치해야 한다. 모델 파일은 미포함이다. OCR도 켜면 화면 문자 인식 결과 일부를 로컬 모델에 전달한다. 한 번에 클릭 또는 스크롤 한 건을 제안하고 기기 승인과 화면 재검증 후 실행한다.
+
+실기기 검증 및 성능 목표는 [고급 기능 개발 계획](dev-plan/implement_20261218_222141.md)을 참고한다.

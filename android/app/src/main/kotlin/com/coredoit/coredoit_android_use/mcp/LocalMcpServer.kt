@@ -1,5 +1,6 @@
 package com.coredoit.coredoit_android_use.mcp
 
+import com.coredoit.coredoit_android_use.integration.LocalFeatures
 import com.coredoit.coredoit_android_use.session.ActivityLog
 import com.coredoit.coredoit_android_use.engine.ControlEngine
 import com.coredoit.coredoit_android_use.session.BridgeProof
@@ -28,6 +29,7 @@ class LocalMcpServer(
     private val proof: BridgeProof? = null,
     private val pair: (String) -> String? = { null },
     private val inventory: () -> List<com.coredoit.coredoit_android_use.bridge.AppEntry> = { emptyList() },
+    private val local: LocalFeatures? = null,
     private val oauth: () -> com.coredoit.coredoit_android_use.oauth.OAuthService? = { null },
 ) {
     @Volatile private var shutdown: (() -> Unit)? = null
@@ -125,7 +127,7 @@ class LocalMcpServer(
                 ),
             ),
         )
-        server.registerScreenTools(engine, log, inventory)
+        server.registerScreenTools(engine, log, inventory, local)
         return server
     }
 }
