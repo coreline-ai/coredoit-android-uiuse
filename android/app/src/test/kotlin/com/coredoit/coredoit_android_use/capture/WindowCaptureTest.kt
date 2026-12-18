@@ -1,0 +1,20 @@
+package com.coredoit.coredoit_android_use.capture
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class WindowCaptureTest {
+    @Test fun limitsBothOrientations() {
+        assertEquals(640 to 1280, WindowCapture.scaled(1000, 2000))
+        assertEquals(1280 to 640, WindowCapture.scaled(2000, 1000))
+        assertEquals(300 to 200, WindowCapture.scaled(300, 200))
+        assertEquals(1 to 1280, WindowCapture.scaled(1, 3000))
+    }
+
+    @Test fun rejectsPasswordVariantsWithFlags() {
+        for (type in listOf(0x81, 0x91, 0xe1, 0x12)) {
+            assertTrue(WindowCapture.password(type or 0x20000))
+        }
+        assertFalse(WindowCapture.password(1))
+    }
+}
