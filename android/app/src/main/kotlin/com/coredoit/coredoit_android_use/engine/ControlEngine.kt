@@ -1,0 +1,245 @@
+package com.coredoit.coredoit_android_use.engine
+
+import com.coredoit.coredoit_android_use.engine.contract.*
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** One instance per user grant. All calls run off the UI thread. */
+class ControlEngine(
+    private val port: ScreenPort,
+    private val canRead: () -> Boolean,
+    private val canControl: () -> Boolean,
+    private val target: String = "com.coredoit.fixture",
+    private val appLabel: String = "Coredoit Fixture",
+    private val commands: AppCommands? = null,
+    private val consent: ActionConsent? = null,
+    private val approvedLaunch: ((() -> Boolean) -> Outcome)? = null,
+) {
+    private val busy = AtomicBoolean()
+    private class Reference(val id: String, val digest: ByteArray, val ids: Set<String>)
+    private var latest: Reference? = null
+
+    data class Status(val packageName: String, val label: String, val canControl: Boolean)
+
+    fun status(): Status {
+        checkRead()
+        return Status(target, appLabel, canControl())
+    }
+
+    fun canRequestActions() = consent?.enabled() == true
+    fun actionStatus() = consent?.status()
+
+    private fun checkRead() {
+        if (!canRead() || Thread.currentThread().isInterrupted) throw Refused("cancelled")
+    }
+
+    private fun read(): Screen {
+        checkRead()
+        val frame = try {
+            port.read()
+        } catch (e: Refused) {
+            throw e
+        } catch (_: Exception) {
+            throw Refused("read_failed")
+        }
+        checkRead()
+        if (frame.packageName != target) throw Refused("blocked_app")
+        return frame
+    }
+
+    // Keep a fingerprint and opaque paths, never the raw screen between calls.
+    private fun fingerprint(frame: Screen): ByteArray {
+        val hash = MessageDigest.getInstance("SHA-256")
+        fun field(value: String) {
+            val bytes = value.toByteArray()
+            hash.update(bytes.size.toString().toByteArray())
+            hash.update(':'.code.toByte())
+            hash.update(bytes)
+        }
+        field(frame.packageName)
+        field(frame.windowId.toString())
+        field(frame.revision.toString())
+        field(frame.truncated.toString())
+        for (node in frame.nodes) {
+            field(node.id)
+            field(node.text)
+            field(node.description)
+            field(node.bounds)
+            field(node.resource)
+            field(node.actions.size.toString())
+            node.actions.forEach(::field)
+        }
+        return hash.digest()
+    }
+
+    private fun publish(frame: Screen, visible: List<Node> = frame.nodes): Snapshot {
+        val id = UUID.randomUUID().toString()
+        latest = Reference(id, fingerprint(frame), visible.map { it.id }.toSet())
+        return Snapshot(id, frame.copy(nodes = visible))
+    }
+
+    private fun consume(id: String, nodeId: String? = null): Screen {
+        val ref = latest?.takeIf { it.id == id } ?: throw Refused("stale_snapshot")
+        latest = null
+        if (nodeId != null && nodeId !in ref.ids) throw Refused("invalid_node")
+        val frame = read()
+        if (!ref.digest.contentEquals(fingerprint(frame))) throw Refused("stale_snapshot")
+        return frame
+    }
+
+    fun find(text: String): Snapshot = exclusive {
+        if (text.isBlank()) throw Refused("invalid_arguments")
+        val frame = read()
+        publish(frame, frame.nodes.filter { it.text == text || it.description == text })
+    }
+
+    private inline fun <T> exclusive(block: () -> T): T {
+        if (!busy.compareAndSet(false, true)) throw Refused("busy")
+        return try {
+            block()
+        } finally {
+            busy.set(false)
+        }
+    }
+
+    fun screen(): Snapshot = exclusive { publish(read()) }
+
+    fun waitFor(text: String, timeoutMs: Long = 3000L): Snapshot {
+        if (text.isBlank() || timeoutMs !in 1L..10_000L) throw Refused("invalid_arguments")
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (true) {
+            checkRead()
+            if (deadline - System.nanoTime() <= 0) throw Refused("timeout")
+            val frame = exclusive {
+                val current = read()
+                if (current.nodes.any { it.text == text }) return publish(current)
+                current
+            }
+            val left = deadline - System.nanoTime()
+            if (left <= 0) throw Refused("timeout")
+            try {
+                port.awaitChange(frame.revision, ((left + 999_999L) / 1_000_000L).coerceAtMost(100L))
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw Refused("cancelled")
+            }
+        }
+    }
+
+    private fun appAction(action: AppCommands.() -> Outcome): Outcome = try {
+        exclusive {
+            checkRead()
+            if (!canControl()) throw Refused("read_only")
+            val platform = commands ?: throw Refused("unsupported_action")
+            platform.action()
+        }
+    } catch (e: Refused) {
+        Outcome("not_sent", e.code)
+    } catch (_: Exception) {
+        Outcome("unknown", "delivery_failed")
+    }
+
+    fun openApp(packageName: String): Outcome {
+        if (approvedLaunch != null && consent?.enabled() == true && !canControl()) {
+            return try {
+                exclusive {
+                    checkRead()
+                    if (packageName != target) throw Refused("blocked_app")
+                    latest = null
+                    consent.proposeLaunch(target)
+                    Outcome("pending_approval")
+                }
+            } catch (e: Refused) { Outcome("not_sent", e.code) }
+        }
+        return appAction {
+            if (packageName != target) throw Refused("blocked_app")
+            latest = null
+            open()
+        }
+    }
+
+    fun navigate(snapshotId: String, home: Boolean): Outcome = appAction {
+        consume(snapshotId)
+        checkRead()
+        if (!canControl()) throw Refused("cancelled")
+        if (home) this.home() else back()
+    }
+
+    fun execute(command: Command): Outcome = try {
+        exclusive {
+            checkRead()
+            val proposal = !canControl()
+            if (proposal && (consent?.enabled() != true || command.action !in setOf("click", "type", "scroll")))
+                throw Refused("read_only")
+            val expected = consume(command.snapshotId, command.nodeId)
+            val node = expected.nodes.singleOrNull { it.id == command.nodeId }
+                ?: throw Refused("invalid_node")
+            val valid = when (command.action) {
+                "click", "long_click" -> command.value.isEmpty()
+                "swipe" -> command.value in SWIPE_DIRECTIONS
+                "type" -> true
+                "scroll" -> command.value == "forward" || command.value == "backward"
+                else -> false
+            }
+            if (!valid || command.action !in node.actions) throw Refused("invalid_action")
+            if (proposal) {
+                if (expected.truncated) throw Refused("unsafe_preview")
+                checkNotNull(consent).propose(command, node, target, fingerprint(expected.copy(revision = 0)))
+                return@exclusive Outcome("pending_approval")
+            }
+            val allowed = { canRead() && canControl() && !Thread.currentThread().isInterrupted }
+            if (!allowed()) throw Refused("cancelled")
+            try {
+                port.perform(expected, command, allowed)
+            } catch (e: Refused) {
+                throw e
+            } catch (_: Exception) {
+                Outcome("unknown", "delivery_failed")
+            }
+        }
+    } catch (e: Refused) {
+        Outcome("not_sent", e.code)
+    }
+
+    // Switching to approval changes the revision. Compare the full tree and window,
+    // then let the platform check the current revision immediately before dispatch.
+    fun deliver(item: ActionConsent.Request): Outcome {
+        val gate = consent ?: return Outcome("not_sent", "read_only")
+        if (!gate.claim(item)) return Outcome("not_sent", "cancelled")
+        val outcome = deliverClaimed(gate, item)
+        gate.finish(item, outcome)
+        return outcome
+    }
+
+    private fun deliverClaimed(gate: ActionConsent, item: ActionConsent.Request): Outcome {
+        val allowed = { gate.valid(item) && canRead() && !Thread.currentThread().isInterrupted }
+        return try {
+            while (allowed()) {
+                val result = exclusive {
+                    if (item.command.action == "open_app") {
+                        if (item.command.value != target || !allowed()) throw Refused("cancelled")
+                        latest = null
+                        return@exclusive approvedLaunch?.invoke(allowed) ?: throw Refused("read_only")
+                    }
+                    val now = try { read() } catch (_: Refused) { return@exclusive null }
+                    if (!item.fingerprint.contentEquals(fingerprint(now.copy(revision = 0))))
+                        throw Refused("stale_snapshot")
+                    if (!allowed()) throw Refused("cancelled")
+                    latest = null
+                    port.perform(now, item.command, allowed)
+                }
+                if (result != null) return result
+                Thread.sleep(150)
+            }
+            Outcome("not_sent", "cancelled")
+        } catch (e: Refused) {
+            Outcome("not_sent", e.code)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            Outcome("not_sent", "cancelled")
+        } catch (_: Exception) {
+            Outcome("unknown", "delivery_failed")
+        }
+    }
+}

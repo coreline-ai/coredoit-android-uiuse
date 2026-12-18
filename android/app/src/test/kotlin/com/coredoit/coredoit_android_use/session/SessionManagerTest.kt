@@ -1,0 +1,91 @@
+package com.coredoit.coredoit_android_use.session
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class SessionManagerTest {
+    private var now = 1000L
+    private val sessions = SessionManager { now }
+    private val fixture = "com.coredoit.fixture"
+
+    @Test fun historyIsBoundedAndAcceptsOnlyKnownNames() {
+        val log = ActivityLog()
+        repeat(24) { log.record("screen", ActivityLog.Result.OK) }
+        log.record("type", ActivityLog.Result.DENIED)
+        log.record("type secret", ActivityLog.Result.OK)
+        assertEquals(20, log.recent().size)
+        assertTrue(log.recent().first().endsWith("android_type 거부"))
+        assertTrue(log.recent().last().endsWith("android_screen 성공"))
+        assertTrue(ActivityLog().recent().isEmpty())
+    }
+
+    @Test fun processRestartRejectsPriorCredential() {
+        sessions.start(fixture, true)
+        val auth = "Bearer ${sessions.token}"
+        val next = SessionManager { now }
+        assertFalse(next.active)
+        next.start(fixture, true)
+        assertFalse(next.authorize(auth))
+    }
+
+    @Test fun onlyApprovedFixture() {
+        sessions.start(fixture, true)
+        assertThrows(IllegalArgumentException::class.java) {
+            sessions.start("$fixture.other", true)
+        }
+        assertFalse(sessions.active)
+        assertNull(sessions.token)
+        assertFalse(sessions.control)
+    }
+
+    @Test fun newTargetDoesNotInheritControlOrToken() {
+        val other = "example.app"
+        val manager = SessionManager({ it == fixture || it == other }) { now }
+        manager.start(fixture, true)
+        val previous = "Bearer ${manager.token}"
+        manager.start(other, false)
+        assertEquals(other, manager.target)
+        assertFalse(manager.control)
+        assertFalse(manager.authorize(previous))
+        assertTrue(manager.authorize("Bearer ${manager.token}"))
+    }
+
+    @Test fun requiresFullCredential() {
+        assertFalse(sessions.authorize("Bearer null"))
+        sessions.start(fixture, false)
+        val token = requireNotNull(sessions.token)
+        assertTrue(sessions.active)
+        assertFalse(sessions.control)
+        assertTrue(sessions.authorize("Bearer $token"))
+        for (invalid in listOf(null, "", token, "Bearer ", "Basic $token", "Bearer $token!")) {
+            assertFalse(sessions.authorize(invalid))
+        }
+    }
+
+    @Test fun expiryIsAbsoluteAndIrreversible() {
+        sessions.start(fixture, true)
+        val auth = "Bearer ${sessions.token}"
+        now += 599_999L
+        assertTrue(sessions.authorize(auth))
+        now++
+        assertFalse(sessions.authorize(auth))
+        assertFalse(sessions.active)
+        assertFalse(sessions.control)
+        now--
+        assertNull(sessions.token)
+    }
+
+    @Test fun rotationAndStopRevokeOldTokens() {
+        sessions.start(fixture, false)
+        val old = "Bearer ${sessions.token}"
+        sessions.start(fixture, true)
+        assertTrue(sessions.control)
+        assertFalse(sessions.authorize(old))
+        val next = "Bearer ${sessions.token}"
+        assertTrue(sessions.authorize(next))
+        sessions.stop()
+        sessions.stop()
+        assertFalse(sessions.authorize(next))
+        assertNull(sessions.token)
+    }
+}

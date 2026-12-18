@@ -1,0 +1,5 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/coredoit_canvas"/>
+    <item android:gravity="center" android:width="80dp" android:height="80dp"
+        android:drawable="@drawable/ic_coredoit_logo"/>
+</layer-list>

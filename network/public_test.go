@@ -1,0 +1,117 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"io"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+const sampleHost = "test.example.ts.net"
+
+func TestVerifiedTLS(t *testing.T) {
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &x509.Certificate{SerialNumber: big.NewInt(2), DNSNames: []string{sampleHost}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, pub, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crt, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair := tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+	roots := x509.NewCertPool()
+	roots.AddCert(crt)
+	ctx := context.Background()
+	if !verifyTLS(ctx, sampleHost, pair, roots) {
+		t.Fatal("trusted cert failed")
+	}
+	if verifyTLS(ctx, "other.example.ts.net", pair, roots) {
+		t.Fatal("wrong host accepted")
+	}
+	if verifyTLS(ctx, sampleHost, pair, x509.NewCertPool()) {
+		t.Fatal("unknown CA accepted")
+	}
+}
+
+func TestPublicBoundary(t *testing.T) {
+	h := publicHandler(fakeTransport(func(*http.Request) (*http.Response, error) { t.Fatal("unexpected local request"); return nil, nil }), sampleHost)
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{
+		{"/internal/proof/abc", 404}, {"/mcp", 401}, {"/mcp?access_token=x", 403}, {"/%6dcp", 403}, {"/oauth/token", 405}, {"/oauth/revoke", 405}, {"/oauth/register", 404}, {"/admin", 404},
+	} {
+		req := httptest.NewRequest("GET", tc.path, nil)
+		req.Host = sampleHost
+		req.Header.Set("Authorization", "Bearer "+strings.Repeat("A", 22))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.status {
+			t.Errorf("unexpected HTTP status %d", rec.Code)
+		}
+		if rec.Code == 401 && rec.Header().Get("WWW-Authenticate") != `Bearer resource_metadata="https://test.example.ts.net/.well-known/oauth-protected-resource/mcp"` {
+			t.Error("bad challenge")
+		}
+	}
+}
+
+func TestPublicAuthorization(t *testing.T) {
+	for _, path := range []string{"/oauth/authorize?poll=1", "/oauth/authorize?a=b%2Bc&resource=https%3A%2F%2Fexample.com"} {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Host = sampleHost
+		req.Header.Set("X-Forwarded-Host", "untrusted")
+		req.Header.Set("Cookie", "ignored=1; __Host-coredoit=sample")
+		req.Header.Set("Authorization", "Bearer should-not-leak")
+		callback := "https://client.example/callback?code=example&state=test"
+		cookie := "__Host-coredoit=next; Path=/; HttpOnly; Secure; SameSite=Lax"
+		h := publicHandler(fakeTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.String() != "http://"+loopback+path || r.Host != loopback || r.Header.Get("X-Forwarded-Host") != sampleHost || r.Header.Get("X-Forwarded-Proto") != "https" || r.Header.Get("Cookie") != "__Host-coredoit=sample" || r.Header.Get("Authorization") != "" {
+				t.Fatal("incorrect OAuth forwarding")
+			}
+			return &http.Response{StatusCode: 302, Body: http.NoBody, Header: http.Header{"Location": {callback}, "Set-Cookie": {cookie, "ignored=1"}}}, nil
+		}), sampleHost)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 302 || rec.Header().Get("Location") != callback || len(rec.Header().Values("Set-Cookie")) != 1 || rec.Header().Get("Set-Cookie") != cookie {
+			t.Fatal("redirect mismatch")
+		}
+	}
+}
+
+func TestPublicPost(t *testing.T) {
+	for _, path := range []string{"/oauth/authorize", "/oauth/token", "/oauth/revoke", "/mcp"} {
+		req := httptest.NewRequest("POST", path, strings.NewReader("test"))
+		req.Host = sampleHost
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if path == "/mcp" {
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer cau_example")
+		}
+		req.Header.Set("Origin", "https://"+sampleHost)
+		h := publicHandler(fakeTransport(func(r *http.Request) (*http.Response, error) {
+			b, err := io.ReadAll(r.Body)
+			if err != nil || r.Method != "POST" || string(b) != "test" || r.ContentLength != 4 || len(r.TransferEncoding) != 0 || r.Header.Get("Authorization") != req.Header.Get("Authorization") {
+				t.Fatal("bad body or credential forwarding")
+			}
+			return &http.Response{StatusCode: 200, Body: http.NoBody, Header: http.Header{"Content-Security-Policy": {"default-src 'none'"}}}, nil
+		}), sampleHost)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 200 || rec.Header().Get("Content-Security-Policy") == "" {
+			t.Fatal("response mismatch")
+		}
+	}
+}

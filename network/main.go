@@ -1,0 +1,331 @@
+// Standalone Android feasibility probe. The default command cannot start networking.
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"tailscale.com/ipn"
+	"tailscale.com/tsnet"
+)
+
+const upstream = "http://127.0.0.1:8787/mcp"
+
+func selfTest(w io.Writer) bool {
+	if build, ok := debug.ReadBuildInfo(); ok {
+		for _, dep := range build.Deps {
+			if dep.Path == "tailscale.com" && dep.Replace == nil && dep.Version != "" {
+				fmt.Fprintf(w, "offline os=%s arch=%s go=%s tailscale.com=%s\n", runtime.GOOS, runtime.GOARCH, runtime.Version(), dep.Version)
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func main() {
+	args := os.Args[1:]
+	if len(args) == 1 && args[0] == "--self-test" {
+		if !selfTest(os.Stdout) {
+			fmt.Fprintln(os.Stderr, "build metadata unavailable")
+			os.Exit(1)
+		}
+		return
+	}
+	log.SetOutput(io.Discard)
+	if len(args) == 2 && args[0] == "--check-funnel" {
+		if _, err := readKey(os.Stdin); err != nil {
+			fmt.Println("CHECK login")
+			return
+		}
+		fmt.Println("CHECK", checkFunnel(args[1]))
+		return
+	}
+	if code := run(args); code != "" {
+		fmt.Println("ERROR", code)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) string {
+	bridge := len(args) == 1 && args[0] == "--bridge-test"
+	if !bridge && !(len(args) == 2 && (args[0] == "--connect" || args[0] == "--funnel")) {
+		return "args"
+	}
+	key, err := readKey(os.Stdin)
+	if err != nil {
+		return "key"
+	}
+	if bridge {
+		conn, err := verifiedDial(key)(context.Background(), "tcp", loopback)
+		if err != nil {
+			return "bridge"
+		}
+		conn.Close()
+		fmt.Println("VERIFIED")
+		return ""
+	}
+	if !privateState(args[1]) {
+		return "state"
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { io.Copy(io.Discard, os.Stdin); cancel() }()
+	return serve(ctx, args[1], key, args[0] == "--funnel")
+}
+
+func privateState(dir string) bool {
+	if !filepath.IsAbs(dir) {
+		return false
+	}
+	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+		return false
+	}
+	d, err := os.Lstat(dir)
+	if err != nil || !d.IsDir() || d.Mode().Perm()&0077 != 0 {
+		return false
+	}
+	f, err := os.Lstat(filepath.Join(dir, "tailscaled.state"))
+	return os.IsNotExist(err) || (err == nil && f.Mode().IsRegular() && f.Mode().Perm()&0077 == 0)
+}
+
+func validAuth(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.User == nil && (u.Host == "login.tailscale.com" || u.Host == "controlplane.tailscale.com") && len(u.Path) > 1 && u.Fragment == "" && !strings.ContainsRune(raw, 32) && !strings.ContainsRune(raw, 92) && u.String() == raw
+}
+
+var setupURL = regexp.MustCompile(`^https://(login|console)\.tailscale\.com/f/funnel\?node=[a-zA-Z0-9_-]{1,128}$`)
+
+func validSetup(raw string) bool { return setupURL.MatchString(raw) }
+
+var validHost = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$`)
+
+func serve(ctx context.Context, dir string, key []byte, public bool) string {
+	discard := func(string, ...any) {}
+	storage, err := openState(dir)
+	if err != nil {
+		return "state"
+	}
+	node := &tsnet.Server{Store: storage, Dir: dir, Hostname: "coredoit-use", UserLogf: discard, Logf: discard}
+	lc, err := node.LocalClient()
+	if err != nil {
+		return "login"
+	}
+	defer node.Close()
+	login, stop := context.WithTimeout(ctx, 5*time.Minute)
+	defer stop()
+	prev := ""
+	for {
+		status, err := lc.StatusWithoutPeers(login)
+		if err != nil {
+			return "login"
+		}
+		if status.BackendState == "Running" {
+			break
+		}
+		if raw := status.AuthURL; raw != "" && raw != prev {
+			if !validAuth(raw) {
+				return "login"
+			}
+			fmt.Println("AUTH", raw)
+			prev = raw
+		}
+		select {
+		case <-login.Done():
+			return "login"
+		case <-time.After(time.Second):
+		}
+	}
+	st, err := node.Up(login)
+	if err != nil || st == nil || st.CurrentTailnet == nil {
+		return "https"
+	}
+	if public && (st.Self == nil || ipn.CheckFunnelAccess(443, st.Self) != nil || len(st.CertDomains) == 0) {
+		// Ask for the official consent page only. The app has no admin credentials.
+		info, queryErr := lc.QueryFeature(login, "funnel")
+		if queryErr != nil || info == nil {
+			return "funnel_policy"
+		}
+		if !info.Complete {
+			if !validSetup(info.URL) {
+				return "funnel_policy"
+			}
+			fmt.Println("SETUP", info.URL)
+		}
+		// Browser completion alone is not proof. Require updated node capabilities.
+		for {
+			st, err = lc.StatusWithoutPeers(login)
+			if err == nil && st != nil && st.Self != nil && st.BackendState == "Running" &&
+				ipn.CheckFunnelAccess(443, st.Self) == nil && len(st.CertDomains) > 0 {
+				break
+			}
+			select {
+			case <-login.Done():
+				return "funnel_policy"
+			case <-time.After(3 * time.Second):
+			}
+		}
+	}
+	if len(st.CertDomains) == 0 || !validHost.MatchString(st.CertDomains[0]) {
+		return "https"
+	}
+	host := st.CertDomains[0]
+	stop()
+	fmt.Println("VERIFYING")
+	certCtx, finish := context.WithTimeout(ctx, 90*time.Second)
+	certPEM, keyPEM, err := lc.CertPair(certCtx, host)
+	finish()
+	if err != nil {
+		return "certificate"
+	}
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil || !verifyTLS(ctx, host, pair, nil) {
+		return "certificate"
+	}
+	if ctx.Err() != nil {
+		return ""
+	}
+	// Listener setup calls Up internally with context.Background. Keep stdin
+	// cancellation responsive even when that second status request stalls.
+	type opening struct {
+		listener net.Listener
+		err      error
+	}
+	opened := make(chan opening)
+	go func() {
+		var listener net.Listener
+		var err error
+		if public {
+			listener, err = node.ListenFunnel("tcp", ":443", tsnet.FunnelOnly())
+		} else {
+			listener, err = node.ListenTLS("tcp", ":443")
+		}
+		select {
+		case opened <- opening{listener, err}:
+		case <-ctx.Done():
+			if listener != nil {
+				listener.Close()
+			}
+		}
+	}()
+	var listener net.Listener
+	select {
+	case <-ctx.Done():
+		return ""
+	case o := <-opened:
+		if o.err != nil {
+			return "https"
+		}
+		listener = o.listener
+	}
+	defer listener.Close()
+	t := &http.Transport{DialContext: verifiedDial(key), DisableCompression: true, MaxConnsPerHost: 4, ResponseHeaderTimeout: 15 * time.Second}
+	defer t.CloseIdleConnections()
+	route := handler(t)
+	if public {
+		route = publicHandler(t, host)
+	}
+	srv := &http.Server{Handler: route, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
+	defer srv.Close()
+	if ctx.Err() != nil {
+		return ""
+	}
+	fmt.Println("READY https://" + host + "/mcp")
+	done := make(chan struct{})
+	go func() { srv.Serve(listener); close(done) }()
+	if public {
+		monitor, stopMonitor := context.WithCancel(ctx)
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			monitorPublic(monitor, host, os.Stdout, net.DefaultResolver.LookupNetIP, checkRoute, 6*time.Minute, 2*time.Second)
+		}()
+		defer func() { stopMonitor(); <-finished }()
+	}
+	select {
+	case <-ctx.Done():
+		return ""
+	case <-done:
+		return "serve"
+	}
+}
+
+// Only a valid Coredoit session bearer (16 random bytes encoded as raw base64url)
+// can be passed on. Android SessionManager owns token verification and revocation.
+func hasBearer(h http.Header) bool {
+	values := h.Values("Authorization")
+	if len(values) != 1 {
+		return false
+	}
+	raw, ok := strings.CutPrefix(values[0], "Bearer ")
+	if !ok || len(raw) != 22 {
+		return false
+	}
+	b, e := base64.RawURLEncoding.Strict().DecodeString(raw)
+	return e == nil && len(b) == 16
+}
+
+func handler(t http.RoundTripper) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.IsAbs() || r.URL.RequestURI() != "/mcp" || r.Header.Values("Origin") != nil {
+			w.WriteHeader(403)
+			return
+		}
+		if !hasBearer(r.Header) {
+			w.WriteHeader(401)
+			return
+		}
+		if r.ContentLength < 1 || r.ContentLength > 65536 || len(r.TransferEncoding) != 0 {
+			w.WriteHeader(413)
+			return
+		}
+		req, err := http.NewRequestWithContext(r.Context(), "POST", upstream, r.Body)
+		if err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		req.ContentLength = r.ContentLength
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Origin", "http://127.0.0.1:8787")
+		for _, h := range []string{"Authorization", "Mcp-Session-Id", "MCP-Protocol-Version"} {
+			if value := r.Header.Get(h); value != "" {
+				req.Header.Set(h, value)
+			}
+		}
+		resp, err := t.RoundTrip(req)
+		if err != nil {
+			w.WriteHeader(502)
+			return
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			w.WriteHeader(502)
+			return
+		}
+		for _, h := range []string{"Content-Type", "Mcp-Session-Id", "MCP-Protocol-Version"} {
+			if value := resp.Header.Get(h); value != "" {
+				w.Header().Set(h, value)
+			}
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(resp.StatusCode)
+		if resp.StatusCode < 300 {
+			io.Copy(w, resp.Body)
+		}
+	}
+}

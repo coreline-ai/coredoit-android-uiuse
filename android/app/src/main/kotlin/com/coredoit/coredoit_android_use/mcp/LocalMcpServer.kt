@@ -1,0 +1,115 @@
+package com.coredoit.coredoit_android_use.mcp
+
+import com.coredoit.coredoit_android_use.session.ActivityLog
+import com.coredoit.coredoit_android_use.engine.ControlEngine
+import com.coredoit.coredoit_android_use.session.BridgeProof
+import io.ktor.server.response.respondBytes
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.call
+import io.ktor.server.application.install
+import io.ktor.server.response.respond
+import io.ktor.server.request.httpMethod
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
+import io.modelcontextprotocol.kotlin.sdk.server.mcpStreamableHttp
+import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.McpJson
+import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+
+class LocalMcpServer(
+    private val engine: ControlEngine,
+    private val log: ActivityLog = ActivityLog(),
+    private val proof: BridgeProof? = null,
+    private val oauth: () -> com.coredoit.coredoit_android_use.oauth.OAuthService? = { null },
+) {
+    @Volatile private var shutdown: (() -> Unit)? = null
+    val running: Boolean get() = shutdown != null
+
+    @Synchronized
+    fun start(authorize: (String?) -> Boolean) {
+        check(!running) { "Stop the previous session first" }
+        val engine = embeddedServer(CIO, host = "127.0.0.1", port = 8787) {
+            intercept(ApplicationCallPipeline.Setup) {
+                val request = call.request
+                val prefix = "/internal/proof/"
+                if (request.local.uri.startsWith(prefix)) {
+                    val headers = request.headers
+                    val valid = request.httpMethod.value == "GET" &&
+                        request.local.version == "HTTP/1.1" &&
+                        headers.getAll(HttpHeaders.Host) == listOf("127.0.0.1:8787") &&
+                        headers[HttpHeaders.Origin] == null &&
+                        headers[HttpHeaders.Authorization] == null &&
+                        headers[HttpHeaders.TransferEncoding] == null &&
+                        (headers.getAll(HttpHeaders.ContentLength) ?: listOf("0")) == listOf("0")
+                    val answer = if (valid) proof?.answer(request.local.uri.removePrefix(prefix)) else null
+                    call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+                    if (answer == null) call.respond(HttpStatusCode.NotFound)
+                    else call.respondBytes(answer.toByteArray(Charsets.US_ASCII))
+                    finish()
+                    return@intercept
+                }
+                if (request.local.uri.startsWith("/oauth/") || request.local.uri.startsWith("/.well-known/")) {
+                    if (oauth()?.handle(call) != true) call.respond(HttpStatusCode.NotFound)
+                    finish()
+                    return@intercept
+                }
+                val header = call.request.headers.getAll(HttpHeaders.Authorization)?.singleOrNull()
+                if (!authorize(header)) {
+                    call.response.headers.append(HttpHeaders.WWWAuthenticate, "Bearer")
+                    call.respond(HttpStatusCode.Unauthorized)
+                    finish()
+                    return@intercept
+                }
+                if (call.request.httpMethod.value == "POST") {
+                    val bytes = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+                    if (bytes == null || bytes !in 1L..65536L ||
+                        call.request.headers[HttpHeaders.TransferEncoding] != null) {
+                        call.respond(HttpStatusCode.PayloadTooLarge)
+                        finish()
+                    }
+                }
+            }
+            install(ContentNegotiation) { json(McpJson) }
+            mcpStreamableHttp(
+                path = "/mcp",
+                enableDnsRebindingProtection = true,
+                allowedHosts = listOf("127.0.0.1:8787", "localhost:8787"),
+                allowedOrigins = listOf("http://127.0.0.1:8787", "http://localhost:8787"),
+            ) { newSession() }
+        }
+
+        try {
+            engine.start(wait = false)
+            shutdown = { engine.stop(100, 1000) }
+        } catch (failure: Throwable) {
+            runCatching { engine.stop(0, 1000) }
+            throw failure
+        }
+    }
+
+    @Synchronized
+    fun stop() {
+        val close = shutdown ?: return
+        close()
+        shutdown = null
+    }
+
+    private fun newSession(): Server {
+        val server = Server(
+            serverInfo = Implementation(name = "coredoit-android-use", version = "0.1.0"),
+            options = ServerOptions(
+                capabilities = ServerCapabilities(
+                    tools = ServerCapabilities.Tools(listChanged = false),
+                ),
+            ),
+        )
+        server.registerScreenTools(engine, log)
+        return server
+    }
+}

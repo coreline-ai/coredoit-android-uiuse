@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:height="64dp" android:width="64dp"
+    android:viewportHeight="64" android:viewportWidth="64">
+    <!-- Native rendering of branding/logo.svg: 64 × 64, rx = 14. -->
+    <path android:fillColor="@color/coredoit_yellow"
+        android:pathData="M14,0H50A14,14 0,0 1,64 14V50A14,14 0,0 1,50 64H14A14,14 0,0 1,0 50V14A14,14 0,0 1,14 0Z"/>
+    <path android:fillColor="#000000" android:fillAlpha="0.92"
+        android:pathData="M18 32a14 14 0 0 1 14-14h14v10H32a4 4 0 0 0 0 8h14v10H32A14 14 0 0 1 18 32Z"/>
+</vector>

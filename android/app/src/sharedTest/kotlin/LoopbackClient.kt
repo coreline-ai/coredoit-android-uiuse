@@ -1,0 +1,56 @@
+package com.coredoit.coredoit_android_use.mcp
+
+import kotlinx.serialization.json.*
+import org.junit.Assert.assertEquals
+import java.net.HttpURLConnection
+import java.net.URL
+
+class LoopbackClient(private val token: () -> String?) {
+    private var sessionId: String? = null
+    private var id = 0
+
+    fun rpc(method: String, params: String, status: Int = 200): JsonObject {
+        val http = URL("http://127.0.0.1:8787/mcp").openConnection() as HttpURLConnection
+        try {
+            http.readTimeout = 3000
+            http.connectTimeout = 3000
+            http.doOutput = true
+            http.setRequestProperty("Origin", "http://127.0.0.1:8787")
+            http.setRequestProperty("Authorization", "Bearer ${token()}")
+            http.setRequestProperty("Content-Type", "application/json")
+            http.setRequestProperty("Accept", "application/json, text/event-stream")
+            sessionId?.let {
+                http.setRequestProperty("Mcp-Session-Id", it)
+                http.setRequestProperty("MCP-Protocol-Version", "2025-11-25")
+            }
+            val request = buildJsonObject {
+                put("jsonrpc", "2.0")
+                if (!method.startsWith("notifications/")) put("id", ++id)
+                put("method", method)
+                put("params", Json.parseToJsonElement(params))
+            }
+            val bytes = request.toString().toByteArray()
+            http.setFixedLengthStreamingMode(bytes.size)
+            http.outputStream.use { it.write(bytes) }
+            assertEquals(status, http.responseCode)
+            if (status != 200) return buildJsonObject {}
+            if (method == "initialize") sessionId = http.getHeaderField("Mcp-Session-Id")
+            val body = http.inputStream.bufferedReader().use { reader ->
+                if (http.contentType.startsWith("text/event-stream")) {
+                    reader.lineSequence().first { it.startsWith("data:") && it.contains("jsonrpc") }
+                        .substringAfter("data:")
+                } else reader.readText()
+            }
+            return Json.parseToJsonElement(body).jsonObject.getValue("result").jsonObject
+        } finally {
+            http.disconnect()
+        }
+    }
+
+    fun call(name: String, args: String = "{}"): JsonObject {
+        val result = rpc("tools/call", """{"name":"android_$name","arguments":$args}""")
+        val text = result.getValue("content").jsonArray.single().jsonObject.getValue("text")
+        return Json.parseToJsonElement(text.jsonPrimitive.content).jsonObject
+    }
+
+}

@@ -1,0 +1,10 @@
+<resources>
+    <item type="id" name="search_query"/>
+    <item type="id" name="test_password"/>
+    <item type="id" name="toggle_order"/>
+    <item type="id" name="result_status"/>
+    <item type="id" name="result_scroll"/>
+    <item type="id" name="busan_row"/>
+    <item type="id" name="detail_code"/>
+    <item type="id" name="reset_search"/>
+</resources>
