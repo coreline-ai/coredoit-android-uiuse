@@ -9,7 +9,7 @@ import org.junit.Test
 
 class McpScreenTest {
     private val testPort = testPort()
-    private val grants = SessionManager { 0L }
+    private val grants = SessionManager({ it == "com.coredoit.fixture" }) { 0L }
     @Test fun loopbackToolContract() {
         val seen = mutableListOf<Command>()
         val port = object : ScreenPort {
@@ -32,7 +32,7 @@ class McpScreenTest {
         val log = com.coredoit.coredoit_android_use.session.ActivityLog()
         val inventory = com.coredoit.coredoit_android_use.session.InventoryGrant { 0L }
         val server = LocalMcpServer(ControlEngine(port, { grants.active },
-            { grants.control && !readOnly }, commands = commands), log, inventory = { inventory.take("owner") })
+            { grants.control && !readOnly }, "com.coredoit.fixture", "Coredoit Fixture", commands = commands), log, inventory = { inventory.take("owner") })
         grants.start("com.coredoit.fixture",true)
         server.startOn(testPort, grants::authorize)
         try {

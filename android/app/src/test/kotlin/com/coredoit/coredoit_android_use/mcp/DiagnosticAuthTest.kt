@@ -30,13 +30,13 @@ class DiagnosticAuthTest {
     }
 
     @Test fun checksGrantBeforeProcessing() {
-        val sessions = SessionManager { 0L }
+        val sessions = SessionManager({ it == "com.coredoit.fixture" }) { 0L }
         val blocked = object : ScreenPort {
             override fun read(): Screen = error("no screen during auth")
             override fun perform(expected: Screen, command: Command, allowed: () -> Boolean): Outcome = error("unexpected action")
             override fun awaitChange(revision: Long, timeoutMs: Long) = error("unexpected wait")
         }
-        val server = LocalMcpServer(ControlEngine(blocked, { false }, { false }))
+        val server = LocalMcpServer(ControlEngine(blocked, { false }, { false }, "com.coredoit.fixture", "Coredoit Fixture"))
         sessions.start("com.coredoit.fixture", false)
         val token = requireNotNull(sessions.token)
         server.startOn(testPort, sessions::authorize)

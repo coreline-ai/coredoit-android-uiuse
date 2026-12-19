@@ -3,9 +3,9 @@ package com.coredoit.coredoit_android_use.session
 import org.junit.Assert.*
 import org.junit.Test
 
-class FixturePreparationTest {
+class SessionPreparationTest {
     private var now = 10L
-    private val prep = FixturePreparation { now }
+    private val prep = SessionPreparation { now }
 
     @Test fun oneShotCannotBeUpgraded() {
         assertEquals("ready", prep.prepare("read", 1))

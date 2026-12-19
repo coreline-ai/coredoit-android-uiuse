@@ -105,7 +105,7 @@ class ClientFlowTest {
         val gate = ActionConsent(android.os.SystemClock::elapsedRealtime) {
             oauth.takeIf { it.canRequest() }?.accessId()
         }
-        val engine = ControlEngine(WindowPort({ true }, { ui.windows }), { true }, { false }, consent = gate)
+        val engine = ControlEngine(WindowPort({ true }, { ui.windows }, "com.coredoit.fixture"), { true }, { false }, "com.coredoit.fixture", "Coredoit Fixture", consent = gate)
         val server = LocalMcpServer(engine, oauth = { oauth })
         try {
             server.start(oauth::authorize)

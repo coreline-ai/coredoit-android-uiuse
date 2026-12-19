@@ -3,7 +3,6 @@ package com.coredoit.coredoit_android_use.mcp
 import com.coredoit.coredoit_android_use.integration.LocalFeatures
 import com.coredoit.coredoit_android_use.BuildConfig
 import com.coredoit.coredoit_android_use.advanced.Feature
-import com.coredoit.coredoit_android_use.capture.WindowCapture
 import io.modelcontextprotocol.kotlin.sdk.types.ImageContent
 import com.coredoit.coredoit_android_use.session.ActivityLog
 import com.coredoit.coredoit_android_use.engine.ControlEngine
@@ -19,6 +18,13 @@ import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.*
+
+internal fun imageResponse(id: String, bytes: ByteArray): CallToolResult {
+    if (bytes.size !in 1..1048576) throw Refused("image_too_large")
+    return CallToolResult(content = listOf(
+        TextContent(buildJsonObject { put("frameId", id) }.toString()),
+        ImageContent(data = java.util.Base64.getEncoder().encodeToString(bytes), mimeType = "image/jpeg")))
+}
 
 private fun invalid(): Nothing = throw Refused("invalid_arguments")
 
@@ -47,6 +53,8 @@ private fun Outcome.response() = result(buildJsonObject {
 
 private fun Snapshot.response() = result(buildJsonObject {
     put("snapshotId", snapshotId)
+    previousScreenId?.let { put("previousScreenId", it) }
+    treeChanged?.let { put("treeChanged", it) }
     put("package", screen.packageName)
     put("windowId", screen.windowId)
     put("revision", screen.revision)
@@ -65,7 +73,7 @@ private fun Snapshot.response() = result(buildJsonObject {
 
 fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = ActivityLog(),
     inventory: () -> List<com.coredoit.coredoit_android_use.bridge.AppEntry> = { emptyList() },
-    local: LocalFeatures? = null) {
+    local: LocalFeatures? = null, image: ((String) -> ByteArray?)? = null) {
     fun register(
         name: String,
         description: String,
@@ -102,10 +110,15 @@ fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = Activit
                 try {
                     val args = request.params.arguments ?: buildJsonObject {}
                     if (!args.keys.containsAll(requiredFields) || !fields.containsAll(args.keys)) invalid()
-                    val response = if (local == null) engine.invoke(args)
-                        else local.serial { local.engine.invoke(args) }
+                    val response = when {
+                        local == null || name == "screenshot" -> engine.invoke(args)
+                        // Status uses the granted engine only; polling must never lock out
+                        // approval delivery or report permission loss while delivery runs.
+                        name == "status" -> local.engine.invoke(args)
+                        else -> local.serial { local.engine.invoke(args) }
+                    }
                     response.also {
-                        if (action && (it.content.firstOrNull() as? TextContent)?.text
+                        if ((action || name == "screenshot") && (it.content.firstOrNull() as? TextContent)?.text
                                 ?.contains("pending_approval") == true) outcome = ActivityLog.Result.PENDING
                         else if (it.isError != true) outcome =
                             if (name == "type") ActivityLog.Result.SENT else ActivityLog.Result.OK
@@ -120,7 +133,7 @@ fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = Activit
                     result(buildJsonObject { put("errorCode", "request_failed") }, error = true)
                 } finally {
                     log.record(name, outcome)
-                    if (BuildConfig.DEBUG && BuildConfig.P11_FIXTURE_PRIVATE &&
+                    if (BuildConfig.DEBUG && com.coredoit.coredoit_android_use.Lab.restricted &&
                         local == null && name in setOf("status", "screen", "type", "click")) {
                         runCatching { android.util.Log.i("CoredoitRead", "${name}_${outcome.name}") }
                     }
@@ -129,14 +142,18 @@ fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = Activit
         }
     }
 
-    if (local?.has(Feature.IMAGE) == true)
-        register("screenshot", "Share one preview-approved JPEG from a fresh snapshot.", listOf("snapshotId")) {
+    if (image != null)
+        register("screenshot", "Request a JPEG for a fresh snapshotId. On pending_approval poll this tool with the same id after 2s. After delivery read a fresh screen before acting.", listOf("snapshotId")) {
             val id = it.string("snapshotId")
-            local.capture(id, Feature.IMAGE) { frame, _ ->
-                val data = java.util.Base64.getEncoder().encodeToString(WindowCapture.jpeg(frame))
-                CallToolResult(content = listOf(TextContent(buildJsonObject { put("frameId", id) }.toString()),
-                    ImageContent(data = data, mimeType = "image/jpeg")))
-            }
+            if (id.isBlank() || id.length > 64) invalid()
+            val bytes = image(id)
+            if (bytes == null) result(buildJsonObject {
+                put("outcome", "pending_approval")
+                put("frameId", id)
+                put("pollAfterMs", 2000)
+            }) else try {
+                imageResponse(id, bytes)
+            } finally { bytes.fill(0) }
         }
     if (local?.has(Feature.OCR) == true)
         register("ocr", "Read approved Korean and English lines in window pixels.", listOf("snapshotId")) {
@@ -156,6 +173,7 @@ fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = Activit
         }
     if (local?.has(Feature.SWITCH) == true)
         register("switch_app", "Switch to another device-approved package. Read a new snapshot.", listOf("package"), true) {
+            if (actionStatus() in setOf("pending_approval", "approved")) throw Refused("busy")
             local.switchTo(it.string("package"))
             Outcome("sent").response()
         }
@@ -165,8 +183,15 @@ fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = Activit
             put("package", status.packageName)
             put("label", status.label)
             put("canControl", status.canControl)
+            put("canScroll", status.canControl || this@register.canBrowse())
+            put("canSwitch", local?.has(Feature.SWITCH) == true)
+            put("canRequestImage", image != null)
             put("canRequestActions", this@register.canRequestActions())
             this@register.actionStatus()?.let { put("lastAction", it) }
+            this@register.lastInput()?.let {
+                put("display", it)
+                put("persistence", "unverified")
+            }
         })
     }
     register("list_apps", "List current app and local approved switch targets. Separate remote inventory approval does not grant control.", emptyList()) {
@@ -228,6 +253,6 @@ fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = Activit
     mutation("click", "Click once using the latest snapshot. pending_approval requires local confirmation. Do not retry.")
     mutation("long_click", "Long press a node with long_click using the latest snapshot.")
     mutation("swipe", "Swipe once within a scrollable node, in the specified finger direction.", "direction")
-    mutation("type", "Enter text without submitting. pending_approval means check android_status.lastAction, never resend; read a new screen after sent. Only locally opted-in Keep test sessions paste into focused empty rows. sent and display are not persistence: close and reopen to verify saved edits. Do not retry.", "text")
+    mutation("type", "Enter text without submitting. pending_approval means check android_status.lastAction, never resend; read a new screen after sent. sent and display are not persistence: close and reopen to verify saved edits. Do not retry.", "text")
     mutation("scroll", "Scroll a list once. pending_approval requires local confirmation.", "direction")
 }

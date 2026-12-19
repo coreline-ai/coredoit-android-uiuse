@@ -9,6 +9,7 @@ import 'panel.dart';
 class NetworkPanel extends StatefulWidget {
   const NetworkPanel({
     super.key,
+    this.features = const [],
     required this.api,
     required this.status,
     required this.disabled,
@@ -16,6 +17,7 @@ class NetworkPanel extends StatefulWidget {
     required this.hideToken,
   });
 
+  final List<String> features;
   final ControlApi api;
   final ControlStatus status;
   final bool disabled;
@@ -109,11 +111,18 @@ class _NetworkPanelState extends State<NetworkPanel> {
         ),
         scrollable: true,
         content: Text(
-          public
-              ? '인터넷 누구나 인증 페이지를 열 수 있습니다. 직접 요청한 AI 서비스만 승인하세요. 승인된 서비스는 선택한 앱의 화면과 개인정보를 읽을 수 있습니다.\n\n처음에는 읽기만 허용합니다. 연결 해제 시 접근 권한을 회수합니다.'
-              : connect
-              ? '같은 Tailnet에서 이 주소에 접근할 수 있고 세션 토큰을 가진 사용자는 선택한 앱의 화면 정보를 읽을 수 있습니다. ${status.control ? '클릭과 입력 등 화면 제어도 가능합니다.' : '이번 세션은 읽기 전용입니다.'}\n\n세션을 중지하면 연결도 끊어집니다.'
-              : '이 기기의 Tailscale 로그인 정보를 삭제합니다. Tailnet 관리 콘솔의 기기 등록은 그대로 남습니다.',
+          (connect && widget.features.contains('IMAGE')
+                  ? '선택한 화면 이미지는 매번 미리보기 승인 후 전송됩니다.\n\n'
+                  : '') +
+              (public
+                  ? '인터넷 누구나 인증 페이지를 열 수 있습니다. 직접 요청한 AI 서비스만 승인하세요. 승인된 서비스는 선택한 앱의 화면과 개인정보를 읽을 수 있습니다.\n\n처음에는 읽기만 허용합니다. 연결 해제 시 접근 권한을 회수합니다.'
+                  : connect
+                  ? '같은 Tailnet에서 이 주소에 접근할 수 있고 세션 토큰을 가진 사용자는 선택한 앱의 화면 정보를 읽을 수 있습니다. ${status.control
+                        ? '클릭과 입력 등 화면 제어도 가능합니다.'
+                        : widget.features.contains('BROWSE')
+                        ? '스크롤과 선택 앱 전환은 바로 실행하고 클릭·입력은 따로 승인합니다.'
+                        : '이번 세션은 읽기 전용입니다.'}\n\n세션을 중지하면 연결도 끊어집니다.'
+                  : '이 기기의 Tailscale 로그인 정보를 삭제합니다. Tailnet 관리 콘솔의 기기 등록은 그대로 남습니다.'),
         ),
         actions: [
           TextButton(
@@ -191,8 +200,10 @@ class _NetworkPanelState extends State<NetworkPanel> {
         builder: (context) => AlertDialog(
           scrollable: true,
           title: const Text('클릭·입력·스크롤·선택 앱 실행 요청을 받을까요?'),
-          content: const Text(
-            '공개 Funnel에 페어링된 클라이언트가 클릭·입력·스크롤·선택 앱 실행을 요청할 수 있습니다. 앱 실행은 승인 직후 자동으로 시작됩니다. 각 요청은 이 기기에서 개별 승인해야 실행됩니다. 메시지 전송이나 결제 등 실제 결과가 발생할 수 있으니 대상과 내용을 확인하세요.',
+          content: Text(
+            widget.features.contains('BROWSE')
+                ? '연결된 AI의 스크롤은 즉시 실행하고 클릭·문자 입력·선택 앱 실행은 매번 기기에서 확인합니다.'
+                : '공개 Funnel에 페어링된 클라이언트가 클릭·입력·스크롤·선택 앱 실행을 요청할 수 있습니다. 앱 실행은 승인 직후 자동으로 시작됩니다. 각 요청은 이 기기에서 개별 승인해야 실행됩니다. 메시지 전송이나 결제 등 실제 결과가 발생할 수 있으니 대상과 내용을 확인하세요.',
           ),
           actions: [
             TextButton(
@@ -278,13 +289,15 @@ class _NetworkPanelState extends State<NetworkPanel> {
                 ? '아래 접근성 설정에서 Coredoit Android Use를 켜고 이 화면으로 돌아오세요.'
                 : !active
                 ? 'AI가 볼 앱 하나를 선택하고 화면 제어를 끈 상태로 세션을 시작하세요.'
-                : widget.status.control
+                : widget.status.control || widget.features.contains('SWITCH')
                 ? '제어 세션은 사설망인 Tailnet만 사용할 수 있습니다.'
                 : setup == 'enabled'
                 ? 'ChatGPT나 Claude에서 쓸 주소를 공개하려면 외부 AI 연결을 누르세요.'
                 : 'ChatGPT나 Claude를 쓰려면 외부 AI 연결을 누르세요. 처음에는 Tailscale 로그인과 외부 연결 승인이 필요할 수 있습니다.',
           ),
-        if (state == 'idle' && (!active || !widget.status.control))
+        if (state == 'idle' &&
+            (!active ||
+                !widget.status.control && !widget.features.contains('SWITCH')))
           _Preflight(
             state: setup,
             onCheck: disabled || setup == 'checking'
@@ -428,7 +441,9 @@ class _NetworkPanelState extends State<NetworkPanel> {
               title: Text('클릭·입력 요청 허용', style: label(15)),
               subtitle: Text(
                 capable
-                    ? '클릭·입력·스크롤·선택 앱 실행을 건별로 승인합니다.'
+                    ? widget.features.contains('BROWSE')
+                          ? '스크롤 허용 · 클릭과 입력은 건별 승인'
+                          : '클릭·입력·스크롤·선택 앱 실행을 건별로 승인합니다.'
                     : '현재 서비스는 읽기 전용입니다. 작업 요청 권한이 필요하면 기존 권한을 회수하고 다시 페어링하세요.',
                 style: label(13, color: muted),
               ),
@@ -558,7 +573,10 @@ class _NetworkPanelState extends State<NetworkPanel> {
             spacing: 8,
             runSpacing: 4,
             children: [
-              if (active && !widget.status.control && state == 'idle')
+              if (active &&
+                  !widget.status.control &&
+                  !widget.features.contains('SWITCH') &&
+                  state == 'idle')
                 Choice(
                   '외부 AI 연결',
                   Icons.public_rounded,

@@ -63,7 +63,7 @@ func main() {
 
 func run(args []string) string {
 	bridge := len(args) == 1 && args[0] == "--bridge-test"
-	if !bridge && !(len(args) == 2 && (args[0] == "--connect" || args[0] == "--funnel" || args[0] == "--fixture-oauth")) {
+	if !bridge && !(len(args) == 2 && (args[0] == "--connect" || args[0] == "--funnel" || args[0] == "--dual-oauth")) {
 		return "args"
 	}
 	key, err := readKey(os.Stdin)
@@ -85,7 +85,7 @@ func run(args []string) string {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { io.Copy(io.Discard, os.Stdin); cancel() }()
-	return serve(ctx, args[1], key, args[0] != "--connect", args[0] == "--fixture-oauth")
+	return serve(ctx, args[1], key, args[0] != "--connect", args[0] == "--dual-oauth")
 }
 
 func privateState(dir string) bool {
@@ -124,7 +124,7 @@ func registrationFailure(err error, state string) string {
 	return "login_timeout"
 }
 
-func serve(ctx context.Context, dir string, key []byte, public, fixtureOAuth bool) string {
+func serve(ctx context.Context, dir string, key []byte, public, dualOAuth bool) string {
 	discard := func(string, ...any) {}
 	storage, err := openState(dir)
 	if err != nil {
@@ -236,7 +236,7 @@ func serve(ctx context.Context, dir string, key []byte, public, fixtureOAuth boo
 	go func() {
 		var listener net.Listener
 		var err error
-		if public && fixtureOAuth {
+		if public && dualOAuth {
 			// A browser on the same tailnet resolves the issuer via MagicDNS.
 			// Use the very same OAuth-only handler, never the private /pair API.
 			listener, err = node.ListenFunnel("tcp", ":443")

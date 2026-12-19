@@ -1,6 +1,17 @@
 # Android MCP 검증 클라이언트
 
-사용자가 지정한 태블릿만 사용한다. 삼성폰은 사용하지 않는다. 신규 Lenovo P11(TB-J606F)은 기본 ADB 포트 5037에서 모델과 전송 ID를 매번 대조한다. Android 10 전용 실험 빌드는 JDK 17에서 `cd android` 후 `./gradlew -PcoredoitP11=true -Ptarget-platform=android-arm64 :app:assembleDebug :fixture:assembleDebug :fixture:assembleSibling`으로 생성한다. 산출물은 `build/p11/`에 분리된다. 기본 빌드는 여전히 API 30 이상이다. P11에서는 캡처·OCR을 선택하지 않는다.
+## 표준 엔진 브리지
+
+- 최신 `codex_usb.py`와 `codex_private.py`는 연결 전에 관리 3개 + 기본 13개 + 선택 2개의 설명을 광고한다. 기존 상주 프로세스는 재시작해야 한다. 실제 사용은 Android가 인증 후 제공한 도구 스키마와 권한으로 제한된다. 이전 실험 전용 프로필의 고정 계약은 별도다.
+- `android_status`의 `canControl`은 전체 제어, `canRequestActions`는 건별 동작 요청, `canScroll`은 직접 스크롤, `canSwitch`와 `canRequestImage`는 전환·이미지 요청 가능 여부다. `android_screen`은 접근성 정보이며 이미지가 아니다.
+- 사설망 `--scope browse`는 탐색 허용 및 전체 제어 비활성 상태를 요구한다. `--package`는 전환해도 될 패키지별로 지정한다. 기기에서 승인받은 범위를 넓히지 않는다. `--workflow`는 종전 고정 그룹 시험 전용이다.
+- 승인 중인 사설 연결이 일시 단절되면 60초 안에 새 `android_screen`을 한 번 요청한다. 브리지가 동일 인증으로 앱·권한을 먼저 확인한다. 전송한 동작을 자동 반복하지 않는다. 계정·권한 변경, 두 번째 단절, 만료 시 접속을 종료한다.
+- 개발용 USB판은 기존 등록 외에 `COREDOIT_DEVICE=custom`, `COREDOIT_CUSTOM_MODEL`, `COREDOIT_CUSTOM_SERIAL`로 모델과 일련번호를 고정할 수 있다. 권한 승인은 생략되지 않는다. 실제 값은 저장소나 채팅에 쓰지 않는다.
+
+이하 과거 장치별 실증 절차는 일반 사용자 설치 안내가 아니다.
+
+
+사용자가 지정한 태블릿만 사용한다. 삼성폰은 사용하지 않는다. 신규 Lenovo P11(TB-J606F)은 기본 ADB 포트 5037에서 모델과 전송 ID를 매번 대조한다. Android 10 전용 실험 빌드는 JDK 17에서 `cd android` 후 `./gradlew -PcoredoitP11=true -Ptarget-platform=android-arm64 :app:assembleDebug :fixture:assembleDebug :fixture:assembleSibling`으로 생성한다. 산출물은 `build/p11/`에 분리된다. 표준판은 기종에 관계없이 API 29부터 지원한다. 과거 P11 전용 실험 절차에서는 캡처·OCR을 선택하지 않는다.
 
 아래 함수는 기존 아이뮤즈 뮤패드 K8(IM-H842) 전용이다. P11에는 사용하지 않는다.
 

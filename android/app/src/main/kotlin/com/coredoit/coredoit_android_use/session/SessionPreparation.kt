@@ -1,7 +1,7 @@
 package com.coredoit.coredoit_android_use.session
 
 /** One foreground activity, one pending request. This never carries a credential. */
-internal class FixturePreparation(private val clock: () -> Long) {
+internal class SessionPreparation(private val clock: () -> Long) {
     data class Request(val control: Boolean, val epoch: Long, val expires: Long)
     private var pending: Request? = null
 

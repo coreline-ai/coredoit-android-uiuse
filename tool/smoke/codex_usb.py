@@ -33,9 +33,14 @@ def resolve_device():
     profile = os.getenv("COREDOIT_DEVICE")
     if not profile and (os.getenv("COREDOIT_K8_SERIAL") or (LOCAL / "k8-serial").is_file()):
         profile = "k8"
-    if profile not in PROFILES:
+    if profile == "custom":
+        port, expected = "5037", os.getenv("COREDOIT_CUSTOM_MODEL", "")
+        if not expected.strip() or len(expected) > 120:
+            raise RuntimeError("Specify an exact model for the selected USB device")
+    elif profile in PROFILES:
+        port, expected = PROFILES[profile]
+    else:
         raise RuntimeError("Select a device profile")
-    port, expected = PROFILES[profile]
     if profile == "p11":
         port = os.getenv("COREDOIT_P11_ADB_PORT", port)
         if port not in ("5037", "5041"):
@@ -287,6 +292,6 @@ if __name__ == "__main__":
                 return request_grant(adb, p11=True)
 
             fixture = approve_fixture if os.getenv("COREDOIT_DEVICE") == "p11" else None
-            serve_offline(Session(approve, connect, fixture))
+            serve_offline(Session(approve, connect, fixture, capabilities=True))
     else:
         sys.exit(2)

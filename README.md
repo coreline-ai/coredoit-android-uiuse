@@ -1,15 +1,44 @@
 # Coredoit Android Use
 
-Flutter 관리 앱과 Android 기기 내부의 Kotlin MCP 서버를 함께 빌드한다.
-[원격 연결 1~6단계](dev-plan/implement_20261218_144506.md) · [기존 개발 계획](dev-plan/implement_20261218_112610.md) · [병렬 작업 분담](dev-plan/parallel-v0.1.md)
+![Android 10 이상](https://img.shields.io/badge/Android-10%2B-287745)
+![arm64](https://img.shields.io/badge/ABI-arm64-475569)
+![MCP Streamable HTTP](https://img.shields.io/badge/MCP-Streamable_HTTP-2563eb)
+[![Engine scope](https://github.com/coreline-ai/coredoit-android-uiuse/actions/workflows/engine-scope.yml/badge.svg?branch=main)](https://github.com/coreline-ai/coredoit-android-uiuse/actions/workflows/engine-scope.yml)
+
+**Android 기기에서 실행되는 MCP 서버입니다.** 외부 AI가 허용된 앱의 화면을 읽고 다음 행동을 결정합니다. Android는 권한과 화면이 여전히 유효한지 확인한 뒤 명령을 실행합니다.
+
+[시작하기](#처음-사용하는-분께) · [엔진 흐름](#엔진-호출-순서) · [도구 목록](#mcp-도구) · [빌드](docs/engine-release.md#재빌드) · [검증 기록](docs/engine-state.md)
+
+> [!IMPORTANT]
+> **배포 후보 · 개발 키 서명** — P11에서 사설망 MCP로 계산기 실행, 화면 조회, 숫자 클릭 및 입력란 변화를 확인했습니다. 최종 계산과 이미지 확인은 별도 ADB 대조 시험입니다. 실제 JPEG 수신부터 계산 완료까지 MCP만으로 검증한 것은 아닙니다.
+
+## 연결 방식 선택
+
+| 사용 목적 | 설치판과 경로 | 허용 범위 |
+| --- | --- | --- |
+| 같은 사설망의 AI 클라이언트 | 네트워크판 · Tailscale HTTPS | 선택한 앱 최대 4개 중 한 번에 하나 |
+| ChatGPT 등 원격 서비스 | 네트워크판 · 별도 공개 및 OAuth | 한 앱, 기본 읽기 전용 |
+| 개발 및 진단 | USB판 · 로컬 MCP와 USB 브리지 | 기기에서 승인한 세션 |
 
 ## 처음 사용하는 분께
 
-네트워크 기능을 포함한 Android arm64 버전에서 다음 순서로 진행한다.
+Android 10 이상 arm64 기기에서 사설망이나 외부 AI와 연결하려면 **네트워크판**을 사용한다. USB판은 별도 개발용이다. 두 APK는 앱 ID가 같아 동시에 설치되지 않는다. 배포 후보는 개발 키 서명이며 새 빌드의 실기기 동작은 미검증이다.
 
-**먼저 연결 가능 여부만 확인하려면** 세션을 시작하기 전에 **외부 연결 준비 확인**을 누른다. 기기 등록이 있으면 저장된 인증 정보로 Tailscale에 권한을 조회한다. 이 확인만으로 인터넷 주소가 열리지 않는다. **승인 페이지 열기**가 표시되면 Tailscale에서 적용 범위를 확인한다. 한 기기에만 허용할 때는 전체 구성원 권한을 승인하지 않는다. 승인 후 앱으로 돌아와 다시 확인한다.
+1. **접근성 설정 열기** → Coredoit Android Use를 켜고 돌아온다. 이 단계에서는 어떤 앱도 공유하지 않는다.
+2. **앱 선택 및 보호**로 앱을 하나 선택한다. **다음에 이 앱을 바로 선택**은 선택 사항이다. 저장되는 것은 앱 식별 정보뿐이다. 다음번에 최근 앱 버튼을 눌러도 세션은 시작되지 않는다.
+3. **읽기 전용으로 시작**이 기본이다. **탐색과 동작 요청**을 켜면 스크롤만 바로 실행하고 클릭·입력·앱 실행은 내용을 보여 준 뒤 실행한다. **화면 이미지 공유**는 선택 사항이며 사진마다 미리보기를 확인한다.
+4. 같은 사설망의 기기에서 쓸 때는 **이 설정으로 사설망 시작**으로 세션과 사설망 연결을 함께 시작한다. 첫 Tailscale 등록과 새 연결의 번호 확인은 필요하다. 인터넷에 공개되지 않는다. 여러 앱을 선택한 경우 허용한 앱 간 전환은 바로 실행된다.
+5. 클라이언트에서 연결을 완료하고 **선택한 앱 열기**를 누른다. 예: “현재 화면을 확인해서 선택할 수 있는 항목을 알려줘.” 기기 준비, AI 인증, 화면 응답은 서로 다른 상태다. 아래 고정된 **세션 중지**로 언제든 중지한다.
 
-1. **접근성 설정 열기**에서 Coredoit Android Use를 켠다. 앱으로 돌아와 AI가 볼 앱 하나를 선택하고 **화면 제어 허용**을 끈 채 **세션 시작**을 누른다.
+[제품 동작 범위와 검증 기준](docs/engine-release.md) · [브리지 사용법](tool/smoke/README.md)
+
+### 인터넷에서 ChatGPT 등 외부 AI에 직접 연결할 때
+
+사설망 전용 연결과 별개다. 사용자 동의 없이 인터넷에 공개하지 않는다. 외부 서비스가 맞춤 MCP 연결을 지원해야 한다.
+
+**먼저 연결 가능 여부만 확인하려면** 세션을 시작하기 전에 **고급 설정 → 외부 연결 준비 확인**을 누른다. 기기 등록이 있으면 저장된 인증 정보로 Tailscale에 권한을 조회한다. 이 확인만으로 인터넷 주소가 열리지 않는다. **승인 페이지 열기**가 표시되면 Tailscale에서 적용 범위를 확인한다. 한 기기에만 허용할 때는 전체 구성원 권한을 승인하지 않는다. 승인 후 앱으로 돌아와 다시 확인한다.
+
+1. **접근성 설정 열기**에서 Coredoit Android Use를 켠다. 앱으로 돌아와 AI가 볼 앱 하나를 선택하고 **읽기 전용으로 시작**을 누른다. 탐색 모드도 가능하지만 여러 앱을 고르면 인터넷 공개는 차단된다.
 2. **외부 AI 연결**을 누른다. 공개 범위를 읽고 동의하면 **읽기 전용으로 공개**를 선택한다. 인터넷에서 인증 페이지를 열 수 있게 된다.
 3. 처음이라면 Tailscale 로그인 안내가 나타날 수 있다. **Tailscale에서 승인하기**가 나타나면 공식 페이지에서 허용 범위를 확인한다. 기본 설정은 다른 구성원에게도 공개 기능 사용 권한을 줄 수 있다. 조직 계정이거나 한 기기에만 허용하려면 관리자에게 요청한다. 앱이 관리 정책을 임의로 저장하지 않는다.
 4. 앱으로 돌아오면 자동 확인을 기다린다. **외부 연결 준비 완료**가 보이면 주소를 복사해 사용하는 AI 서비스의 원격 MCP 설정에 붙여 넣는다. 서비스에서 맞춤 MCP 연결을 지원해야 한다.
@@ -18,157 +47,102 @@ Flutter 관리 앱과 Android 기기 내부의 Kotlin MCP 서버를 함께 빌�
 
 기기 등록과 관리자 허용이 유지되면 매번 같은 설정을 다시 할 필요가 없다. 앱 사용 승인은 최대 10분이며 화면이 꺼지면 종료된다. 새 세션에서는 다시 연결하고 코드를 발급한다. 공개 주소 검사에 성공해도 AI 서비스 등록이나 실제 화면 조회까지 보장하지 않는다.
 
-## 로컬 진단
+## 엔진 호출 순서
 
-Android 11 이상, JDK 17, Flutter 3.44.5에서 개발한다. 개인 기기 검증용이며 릴리스 빌드도 개발 키로 서명한다.
+예를 들어 “이 앱에서 원하는 항목을 찾아 상세 내용을 알려 줘”라는 요청을 받으면, 검색창과 결과를 고르는 주체는 **외부 AI**입니다. Android 엔진에는 검색어와 정답을 미리 넣지 않습니다.
 
-```sh
-flutter pub get
-flutter analyze
-flutter test
-python3 -B -m unittest discover -s tool/smoke -v
-(cd android && ./gradlew :app:testDebugUnitTest :fixture:assembleDebug)
-flutter build apk --debug
-flutter build apk --release
+```mermaid
+sequenceDiagram
+    actor U as 사용자
+    participant C as 외부 AI 클라이언트
+    participant S as Android MCP 서버
+    participant A as 허용한 앱
+    U->>S: 대상 앱과 세션 권한 선택
+    C->>S: 인증 후 initialize → notifications/initialized
+    C->>S: tools/list → android_status → android_list_apps
+    S-->>C: 사용 가능한 도구와 권한
+    loop 외부 AI가 목표 달성 여부를 확인할 때까지
+        C->>S: android_screen
+        S->>A: 현재 창과 접근성 노드 조회
+        S-->>C: snapshotId, 텍스트, 노드별 동작
+        opt 이미지가 필요하고 공유가 허용된 경우
+            C->>S: android_screenshot(snapshotId)
+            S->>U: 전송할 이미지 미리보기
+            C->>S: 대기 중이면 같은 ID로 조회
+            S-->>C: 승인된 JPEG 또는 거절·만료
+            C->>S: android_screen으로 새 참조 확보
+        end
+        C->>C: 화면을 해석하고 다음 행동 결정
+        C->>S: 최신 참조로 동작 한 건 요청
+        opt 개별 승인이 필요한 경우
+            S->>U: 대상과 실행 내용 확인
+            S-->>C: pending_approval
+            C->>S: android_status로 처리 상태 확인
+        end
+        alt 권한과 화면이 유효하고 필요한 승인을 받은 경우
+            S->>A: 동작 전달
+        else 거절 또는 화면 변경
+            S-->>C: 실행하지 않고 사유 반환
+        end
+        C->>S: android_screen으로 결과 재확인
+        S-->>C: 새 화면과 비교 정보
+    end
+    C-->>U: 확인된 결과 또는 미완료 사유
 ```
 
-사용자가 휴대폰에서 앱 하나를 선택하면 10분 동안 기기 내부의 `127.0.0.1:8787/mcp`에서 도구 13개를 제공한다. 기본적으로 원격 목록에는 선택 앱 하나만 표시한다. 공개 OAuth 연결에서만 별도 승인으로 보호되지 않은 실행 앱 목록을 한 번 공유할 수 있다. 설정, 홈, 기본 키보드 등 보호 대상은 선택할 수 없다. 사용자가 추가한 보호 목록은 기기에 저장한다.
+### 도구 호출 예시
 
-| 권한 | MCP 도구 | 제한 |
-| --- | --- | --- |
-| 읽기 | `android_status`, `android_list_apps` | 승인한 앱 한 개와 세션 권한만 공개 |
-| 읽기 | `android_screen`, `android_find`, `android_wait` | 선택 앱의 현재 화면에서 조회, 정확히 일치하는 요소 검색, 조건 대기 |
-| 제어 | `android_open_app` | 선택 앱의 실행 화면만 요청 |
-| 제어 | `android_click`, `android_type`, `android_scroll`, `android_back`, `android_home` | 선택 앱의 최신 스냅샷 필요 |
-| 제어 | `android_long_click` | 길게 누르기를 지원하는 요소에서만 실행 |
-| 제어 | `android_swipe` | 스크롤 요소 안에서 손가락 방향 `up`, `down`, `left`, `right` 중 하나만 허용 |
+`android_screen`의 응답에서 현재 입력 가능한 노드를 선택합니다. 아래 참조값은 예시이며, 실제 호출에는 직전 응답의 값을 사용합니다.
 
-제어 중 관리 화면 하단의 **세션 중지**로 권한을 철회할 수 있다. 진행 중인 입력은 이미 전달되었을 수 있으므로 결과가 불확실하면 다시 보내지 않는다. 최근 MCP 활동은 시각, 도구명, 결과만 최대 20건까지 기기 메모리에 보관하고 새 세션에서 초기화한다. 스와이프는 새 접근성 제스처 권한이 필요하다. 화면이 잘렸거나 민감 영역과 이동 경로가 겹치면 실행을 거부한다.
-
-**입력은 저장이 아니다.** `android_type`의 `outcome: sent`는 전달, `display: matched`는 입력 직후 화면 일치만 뜻한다. 앱에서 저장이 필요한 작업은 `persistence: unverified` 상태로 보고, 목록에서 대상이 하나인지 확인한 뒤 다시 열어 실제 내용을 대조한다. [P11의 제한된 Keep 시험 경로와 판정 기준](tool/smoke/README.md#입력과-저장-판정)을 참고한다.
-
-기본 권한은 읽기 전용이다. 일반 앱에서 제어를 켜면 세션 시작 전에 앱 이름과 패키지를 다시 확인한다. 실제 메시지 전송 등 부작용이 생길 수 있어 검증에는 아래 테스트 앱만 사용한다. 기본 빌드는 로컬 전용이다. arm64 전용 빌드에서는 [Tailscale 사설망 연결](network/README.md)을 선택할 수 있다. 외부 AI 연결은 읽기 전용으로 시작한다. 추가 동작에는 별도 승인이 필요하다. 외부 AI 서비스와의 실연동은 검증 중이다.
-
-1. 관리 앱과 별도 테스트 앱을 설치한다. APK는 각각 `build/app/outputs/flutter-apk/app-debug.apk`, `build/fixture/outputs/apk/debug/fixture-debug.apk`에 있다.
-2. 관리 앱의 **접근성 설정 열기**에서 사용자가 직접 Coredoit Android Use를 활성화한다. 설정에서 돌아온 것만으로 세션은 시작되지 않는다.
-3. **Coredoit Fixture**를 선택하고 읽기 전용으로 세션을 시작한다. 아래 명령에서 토큰을 묻는 경우에만 **토큰 보기**를 누르고 로컬 터미널에 입력한다. 채팅, URL, 명령행 인자에 토큰을 남기지 않는다.
-4. 검증 후 **세션 중지**를 누른다. 화면을 끄거나 10분이 지나도 인증이 만료된다. 사용을 마치면 시스템 설정에서 접근성을 해제한다.
-
-실기기는 아이뮤즈 뮤패드 K8(IM-H842)만 사용한다. 삼성폰은 사용하지 않는다. 현재 Mac에서 태블릿은 기본 포트 대신 전용 ADB 포트 5041에 연결되어 있다. 아래 명령은 매번 해당 포트에서 태블릿의 모델명과 전송 ID를 확인하고 일치하지 않으면 중단한다.
-
-```sh
-coredoit_tablet_adb() {
-  local tid
-  tid=$(adb -P 5041 devices -l | awk '$2=="device" && /model:IM_H842 / {split($NF,a,":");print a[2]}')
-  case "$tid" in ''|*[!0-9]*) echo "태블릿 연결을 확인하세요" >&2; return 1;; esac
-  [ "$(adb -P 5041 -t "$tid" shell getprop ro.product.model | tr -d '\r')" = IM-H842 ] || return 1
-  adb -P 5041 -t "$tid" "$@"
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "method": "tools/call",
+  "params": {
+    "name": "android_type",
+    "arguments": {
+      "snapshotId": "<snapshotId>",
+      "nodeId": "<nodeId>",
+      "text": "검색할 내용"
+    }
+  }
 }
 ```
 
+| 응답 | 클라이언트의 다음 행동 |
+| --- | --- |
+| 동작의 `pending_approval` | 명령을 재전송하지 말고 `android_status.lastAction` 확인 |
+| 이미지의 `pending_approval` | 2초 후 같은 ID로 이미지 조회. 승인 후 15초 안에 한 번 수신 |
+| `stale_snapshot` | 화면을 다시 읽고 대상과 행동을 새로 판단 |
+| `sent` / `display: matched` | 전달 / 입력 직후 표시 일치. 저장이 목표라면 다시 열어 검증 |
+| `treeChanged` | 두 전체 조회의 UI 구조·내용 변화 여부. 픽셀 비교나 업무 성공 판정이 아님 |
 
-```sh
-coredoit_tablet_adb forward --no-rebind tcp:8787 tcp:8787
-python3 -B tool/smoke/mcp_smoke.py --auth
-coredoit_tablet_adb forward --remove tcp:8787
-```
+## MCP 도구
 
-연결 검사는 MCP 초기화와 도구 목록 조회 후 화면 읽기를 시도한다. 화면 검사 생략 메시지가 나오면 테스트 앱을 전면에 열고 다시 실행한다.
-제어 허용 세션에서 첫 검색 화면부터 전체 흐름을 검사하려면 `--auth --fixture --rounds 10`을 사용한다. 세션 토큰은 휴대폰 관리 화면에서만 확인한다.
-클라이언트는 Origin 헤더로 http://127.0.0.1:8787 을 사용한다.
+| 역할 | 도구 |
+| --- | --- |
+| 권한과 앱 확인 | `android_status`, `android_list_apps` |
+| 관찰·검색·대기 | `android_screen`, `android_find`, `android_wait` |
+| 앱과 화면 이동 | `android_open_app`, `android_back`, `android_home` |
+| 요소 조작 | `android_click`, `android_long_click`, `android_type`, `android_scroll`, `android_swipe` |
+| 선택 기능 | `android_screenshot`, `android_switch_app` |
 
-## 테스트 앱에서 화면 제어 검증
+기본 13개와 선택 도구는 세션에 따라 달라집니다. Codex 브리지의 연결 관리 도구는 Android 서버의 도구와 별개입니다. `tools/list`에 이름이 보이더라도 실행 권한은 `android_status`와 기기 설정으로 확인하세요.
 
-### 에뮬레이터 검증
-아래 테스트는 별도 APK에서만 Android UiAutomation과 인증된 로컬 MCP 서버를 연결한다.
-대상은 `com.coredoit.fixture`로 고정한다. Android 접근성 설정이나 사용자의 권한을 바꾸지 않는다.
-테스트 실행 시 앱이 재시작되므로 전용 에뮬레이터를 사용한다.
+> [!WARNING]
+> 전체 제어는 탐색 모드와 달리 클릭·입력을 즉시 실행할 수 있습니다. 필요한 권한만 선택하고, 연결이 끊어진 경우 이전 명령부터 다시 보내지 마세요. 코드·토큰·개인 화면을 이슈에 첨부하지 마세요.
 
-```sh
-(cd android && ./gradlew :app:testDebugUnitTest :fixture:assembleDebug :app:assembleDebug :app:assembleDebugAndroidTest)
-adb -s emulator-5590 install -r build/fixture/outputs/apk/debug/fixture-debug.apk
-adb -s emulator-5590 install -r build/app/outputs/apk/debug/app-debug.apk
-adb -s emulator-5590 install -r build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb -s emulator-5590 shell am instrument -w -e class com.coredoit.coredoit_android_use.FixtureFlowTest -e rounds 10 com.coredoit.coredoit_android_use.test/androidx.test.runner.AndroidJUnitRunner
-```
+## 구현과 검증
 
-에뮬레이터 ID는 환경에 맞게 바꾼다. 한 테스트 안에서 지정한 횟수만큼 반복한다.
-성공 기준은 마지막 출력이 `OK (1 test)`이며, 예외나 실패가 없어야 한다.
-정렬을 바꿔가며 바다 검색, 결과 대기, 스크롤, 부산 항목 선택, BUSAN-02 확인을 반복한다.
-이 시나리오는 사용자 권한 승인·해제 또는 실제 기기 잠금 검증을 대체하지 않는다.
+| 구성 요소 | 역할 |
+| --- | --- |
+| [Flutter 관리 화면](lib/main.dart) | 앱 선택, 세션 시작·중지, 연결 상태 |
+| [Android 런타임](android/app/src/main/kotlin/com/coredoit/coredoit_android_use/ControlApplication.kt) | 세션 생명주기, 권한, 네트워크 연결 |
+| [MCP 도구](android/app/src/main/kotlin/com/coredoit/coredoit_android_use/mcp/ScreenTools.kt) | 요청 검사와 결과 직렬화 |
+| [제어 엔진](android/app/src/main/kotlin/com/coredoit/coredoit_android_use/engine/ControlEngine.kt) | 화면 참조 검증, 실행, 입력 결과 관찰 |
+| [화면 캡처](android/app/src/main/kotlin/com/coredoit/coredoit_android_use/capture/) | 창 검사, 이미지 생성, 승인 후 전달 |
+| [네트워크](network/README.md) | 사설망 및 별도 공개 경로 |
 
-같은 이름의 두 번째 테스트 앱으로 격리도 검사하려면 전용 에뮬레이터에서 위 설치 후 다음을 실행한다. 테스트는 두 번째 패키지를 보호로 설정하고 검증 후 해제한다.
-
-```sh
-(cd android && ./gradlew :fixture:assembleSibling)
-adb -s emulator-5590 install -r build/fixture/outputs/apk/sibling/fixture-sibling.apk
-adb -s emulator-5590 shell am instrument -w -e class com.coredoit.coredoit_android_use.FixtureFlowTest -e isolation true -e rounds 2 com.coredoit.coredoit_android_use.test/androidx.test.runner.AndroidJUnitRunner
-```
-
-### 실제 기기 검증
-
-관리 앱을 대상으로 instrumentation을 실행하면 Android가 해당 앱을 재시작해 접근성 서비스 연결이 끊어질 수 있다. 실기기는 **테스트 앱**에만 검증 프로세스를 연결한다. 관리 앱을 설치한 후 접근성 설정이 켜져 있어도 연결되지 않는 경우 해당 서비스를 껐다 켜고 관리 화면에서 연결됨을 확인한다.
-
-아래 테스트는 관리 화면에서 읽기 전용 세션으로 앱 실행 차단을 확인하고 새 제어 세션으로 테스트 앱에서만 검색한다. 세션을 중지한 상태에서 실행한다. 테스트 중에는 사용자가 기기를 잠그거나 다른 앱으로 전환하지 않는다.
-
-```sh
-(cd android && ./gradlew :fixture:assembleDebug :fixture:assembleDebugAndroidTest)
-coredoit_tablet_adb install -r build/fixture/outputs/apk/debug/fixture-debug.apk
-coredoit_tablet_adb install -r build/fixture/outputs/apk/androidTest/debug/fixture-debug-androidTest.apk
-coredoit_tablet_adb shell am instrument -w -e device true -e rounds 10 com.coredoit.fixture.test/androidx.test.runner.AndroidJUnitRunner
-```
-
-마지막에 길게 누르기, 뒤로 가기, 홈 이동, 테스트 앱 재실행을 검증한다. 스와이프는 실기기에서만 검증한다. 종료 시 관리 화면에서 세션 중지를 확인한다. 이 테스트는 시스템 설정을 변경하지 않는다.
-
-## Tailscale 전용 APK로 연결하기
-
-1. Android 11 이상 arm64 태블릿에 `build/app/outputs/tailnet/coredoit-tailnet-arm64-debug.apk`와 Fixture를 설치한다. 개발용 서명을 사용하며 기존 앱과 같은 패키지를 업데이트한다. Tailscale 연결은 자동으로 시작되지 않는다.
-2. 접근성 서비스의 연결 상태를 확인하고 **Coredoit Fixture**를 선택한 다음 읽기 전용 세션을 시작한다.
-3. **Tailnet 연결 → 이번 세션 연결**을 누른다. 최초 등록 또는 인증 만료 시 브라우저에서 로그인한다. 기기 승인이 필요할 수 있다. 인증 절차 제한은 5분이고 로컬 세션은 시작부터 10분이다.
-4. 앱으로 돌아와 연결 주소를 확인한다. 로그인 URL과 세션 토큰을 채팅에 붙여 넣지 않는다. 주소가 표시되면 기기 내 TLS 검증은 끝난 상태다. 외부망 도달 여부는 별도로 확인한다.
-5. 같은 Tailnet의 허용된 기기에서 [USB 없는 검증 절차](tool/smoke/README.md)를 실행한다. 관리 화면에서 **연결 해제**하면 네트워크만 끊기고 **세션 중지**는 로컬 권한도 철회한다.
-6. 세션이 없을 때 **기기 연결 정보 삭제**로 앱의 로그인 상태를 지울 수 있다. Tailnet 관리 콘솔의 기기 등록은 따로 관리한다.
-
-사설망용 URL은 외부 ChatGPT 연결 주소로 제공하지 않는다. 사설 연결은 Funnel을 열지 않는다. 앱은 별도의 OpenAI API 키를 사용하지 않는다.
-
-## 인터넷 연결 시험
-
-1. 전용 빌드로 테스트 앱 하나를 선택해 읽기 전용 세션을 시작한다. 공개 연결 시 인터넷에서 인증 페이지와 메타데이터에 접근할 수 있다. Tailscale 관리 정책에서 Funnel을 허용한 기기에만 적용한다.
-2. **외부 AI 연결 → 읽기 전용으로 공개**를 선택한 경우에만 공개 리스너를 요청한다. 사설 연결과 동시에 사용할 수 없다.
-3. 원격 클라이언트에 앱이 표시한 HTTPS MCP 주소를 등록한다. [서비스별 시험 조건](dev-plan/implement_20261218_144506.md)의 고정 클라이언트와 콜백이 일치해야 한다.
-4. 태블릿에서 **페어링 코드 발급**을 누른다. 직접 시작한 브라우저의 주소가 태블릿에 표시된 호스트와 같은지 확인하고 그 페이지에만 번호를 입력한다. AI 대화창에 입력하지 않는다.
-5. 요청한 서비스와 앱을 확인한 다음 태블릿에서 **표시된 권한 승인**을 누른다. 3분 만료 또는 5회 오류 이후에는 새 번호가 필요하다. 재발급하면 이전 토큰도 폐기된다.
-6. 전체 사용 시간은 세션 시작부터 최대 10분이다. **연결 해제**로 원격 권한을 철회한다. **세션 중지**는 기기 내부 권한까지 종료한다.
-
-실제 서비스 계정과의 연동은 검증 중이다. 일반 사용자에게 배포하기 전에 공개망에서 인증과 철회, 요청 제한, 기기 내 다른 앱을 통한 중계 위험을 점검해야 한다.
-
-## 무선 앱 목록 확인
-
-태블릿에서 **앱 선택 및 보호**를 열면 Android가 제공하는 실행 앱 목록을 확인할 수 있다. 이 화면은 네트워크 연결이 필요 없다.
-
-페어링한 외부 AI에 목록이 필요하면 **승인된 서비스 → 앱 목록 공유 검토**에서 수신 서비스와 앱 이름, 패키지명을 확인하고 **한 번 허용**을 선택한다. 그 서비스에서 60초 안에 `android_list_apps`를 호출하면 한 번만 목록이 포함된다. 이후 호출에는 선택한 앱 하나만 반환한다. 보호된 앱은 제외하며 목록 공유로 다른 앱을 열거나 제어할 수 없다. 이미 전달된 목록은 서비스에서 보관할 수 있다.
-
-무선 APK 빌드 시 Gradle에 `-PcoredoitNetworkProbe=true -Ptarget-platform=android-arm64 -Pdart-defines=V0lSRUxFU1NfT05MWT10cnVl`를 전달한다. USB 승인 공급자는 이 빌드에서 비활성화된다.
-
-## 작업별 승인 시험판
-
-공개 연결은 기본 읽기 전용이다. OAuth에서 `phone:read phone:request`를 함께 승인한 경우에만 **클릭·입력 요청 허용**을 켤 수 있다. 요청마다 태블릿에서 대상과 내용을 확인한다. 선택 앱 실행은 승인 즉시 요청한다. 클릭, 입력, 스크롤은 승인 후 10초 이내에 같은 앱 화면으로 돌아가야 한다. `pending_approval` 응답은 실행 완료를 뜻하지 않는다. 승인 대기 중에 자동으로 다시 요청하지 않는다.
-
-ChatGPT는 고정 클라이언트와 https://chatgpt.com/oauth/client.json 메타데이터 검증을 지원한다. Claude는 고정 클라이언트와 [공식 메타데이터](https://claude.ai/oauth/mcp-oauth-client-metadata)를 지원한다. Gemini와 Grok은 각 서비스가 직접 발급한 공개 클라이언트 ID와 정확한 HTTPS 콜백을 확인한 경우에만 Gradle 프로젝트 속성 `COREDOIT_GEMINI_ID`, `COREDOIT_GEMINI_REDIRECT` 또는 `COREDOIT_GROK_ID`, `COREDOIT_GROK_REDIRECT` 쌍을 설정한다. 비밀키를 넣지 않는다. 이 설정만으로 서비스 호환성을 보장하지 않는다.
-
-## 로컬 고급 세션 (실험용)
-일반 **세션 시작**은 기존 도구 13개를 유지한다. **로컬 고급 세션 시작**에서는 이번에 필요한 기능만 선택한다. 고급 세션의 Tailnet·Funnel 연결은 차단된다. USB 인증 토큰을 가진 클라이언트는 승인한 앱 전체를 대상으로 작업할 수 있다.
-
-| 추가 도구 | 호출과 제한 |
-|---|---|
-| android_screenshot | android_screen 직후 snapshotId로 요청. 기기에서 미리보기 승인 후 JPEG와 frameId 반환 |
-| android_ocr | 별도 새 snapshotId 필요. 기기에서 승인 후 한글·영문과 창 기준 픽셀 좌표 반환 |
-| android_switch_app | 제어 허용 후 추가 앱 최대 두 개 선택. android_list_apps의 canSwitch 대상 package로 전환한 뒤 새 화면 조회. 전환 실패 시 세션 종료 가능 |
-
-캡처와 OCR은 Android 14 이상에서 승인한 단일 창만 지원한다. 시스템 바 등 다른 창이 겹치거나 민감 화면으로 판단하면 거부될 수 있다. 전송 전 화면을 직접 확인한다. 승인 대기 시간은 최대 60초이며 요청이 끝나면 새 스냅샷을 발급받는다.
-
-- **작업 알림 예약·삭제**: 한 개의 요일·시각 알림을 교체하거나 삭제한다. Android 알림 권한을 처음 허용한 후 다시 저장한다. 예약은 자동 제어를 시작하지 않는다. 알림을 열고 새 세션을 승인한다.
-- **스크롤 반복 실행**: 제어와 반복을 선택하고 활성 앱의 유일한 스크롤 영역을 1~10회 앞으로 이동한다. 새 화면에서 대상이 불분명해지면 중지한다.
-- **기기 AI에 요청**: arm64에서 MediaPipe 호환 모델을 앱 내부 files/model.task에, 신뢰할 수 있는 SHA-256 값(16진수만)을 files/model.sha256에 별도 배치해야 한다. 모델 파일은 미포함이다. OCR도 켜면 화면 문자 인식 결과 일부를 로컬 모델에 전달한다. 한 번에 클릭 또는 스크롤 한 건을 제안하고 기기 승인과 화면 재검증 후 실행한다.
-
-실기기 검증 및 성능 목표는 [고급 기능 개발 계획](dev-plan/implement_20261218_222141.md)을 참고한다.
+- [빌드·권한별 지원 범위](docs/engine-release.md) · [Codex 브리지](tool/smoke/README.md) · [개발 및 기기별 검증](docs/development.md)
+- [개발 기준](AGENTS.md) · [작업 인계 및 실측 기록](docs/engine-state.md)

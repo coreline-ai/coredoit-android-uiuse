@@ -20,8 +20,8 @@ class FixtureFlowTest {
     @Test fun searchBothOrders() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-        val port = WindowPort({ true }, { automation.windows })
-        val grants = SessionManager(clock = android.os.SystemClock::elapsedRealtime)
+        val port = WindowPort({ true }, { automation.windows }, "com.coredoit.fixture")
+        val grants = SessionManager({ it == "com.coredoit.fixture" }, clock = android.os.SystemClock::elapsedRealtime)
         // Exercise the MCP navigation contract without enabling an accessibility service.
         val commands = object : AppCommands {
             override fun open(): Outcome {
@@ -38,7 +38,7 @@ class FixtureFlowTest {
                 return Outcome("sent")
             }
         }
-        val engine = ControlEngine(port, { grants.active }, { grants.control }, commands = commands)
+        val engine = ControlEngine(port, { grants.active }, { grants.control }, "com.coredoit.fixture", "Coredoit Fixture", commands = commands)
         val server = LocalMcpServer(engine)
         val client = LoopbackClient { grants.token }
         val info = automation.serviceInfo

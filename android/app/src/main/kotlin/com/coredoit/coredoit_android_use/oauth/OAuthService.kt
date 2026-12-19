@@ -74,17 +74,17 @@ private fun page(content: String, status: Int = 200, cookie: String? = null, pol
 class OAuthService(
     val issuer: String,
     staticClients: List<StaticClient>,
-    private val fixtureOnly: Boolean = false,
-    private val fixtureSearch: Boolean = false,
+    private val restrictedClient: Boolean = false,
+    private val restrictedActions: Boolean = false,
     private val active: () -> Boolean,
 ) {
     constructor(issuer: String, active: () -> Boolean) : this(issuer, emptyList(), active = active)
 
     internal var metadata = ChatGptMetadata()
-    private val clients = if (fixtureOnly) knownClients.filter { it.redirect == CHATGPT_CALLBACK }
+    private val clients = if (restrictedClient) knownClients.filter { it.redirect == CHATGPT_CALLBACK }
         else knownClients + staticClients.map { Client(it.clientId, it.provider.label, it.redirectUri) }
     init {
-        require(!fixtureSearch || fixtureOnly)
+        require(!restrictedActions || restrictedClient)
         require(clients.distinctBy { it.id }.size == clients.size)
         require(staticClients.distinctBy { it.provider }.size == staticClients.size)
         require(staticClients.none { c -> knownClients.any { it.redirect == c.redirectUri } })
@@ -211,7 +211,7 @@ class OAuthService(
 
     private fun begin(p: Parameters, cookie: String?): Reply {
         val scope = scopeFor(p["scope"]) ?: return failure("invalid_scope")
-        if (fixtureOnly && !fixtureSearch && scope != SCOPE) return failure("invalid_scope")
+        if (restrictedClient && !restrictedActions && scope != SCOPE) return failure("invalid_scope")
         val state = p["state"] ?: return failure()
         val challenge = p["code_challenge"] ?: return failure()
         val client = clientFor(p) ?: return failure()
@@ -234,9 +234,9 @@ class OAuthService(
     private fun codePage(flow: Flow, invalid: Boolean = false): Reply {
         if (!invalid) observe(Event.FORM)
         val client = flow.client
-        val permission = if (fixtureSearch && flow.scope == BOTH)
-            "Fixture 화면 읽기 및 검색 입력·클릭 요청 (동작마다 기기 승인 필요)"
-        else if (flow.scope == BOTH) "선택한 앱 화면 읽기 및 동작 요청. 동작은 기기에서 매번 승인해야 합니다." else "선택한 앱 화면 읽기 전용"
+        val permission = if (restrictedActions && flow.scope == BOTH)
+            "선택한 앱 화면 읽기 및 검색 입력·클릭 요청 (동작마다 기기 승인 필요)"
+        else if (flow.scope == BOTH) "선택한 앱 화면 읽기 및 동작 요청. 탐색 모드에서 허용된 스크롤 외에는 기기에서 개별 확인합니다." else "선택한 앱 화면 읽기 전용"
         val warning = if (invalid) """<p role="alert">코드가 일치하지 않습니다. 남은 입력 기회는 ${remaining}회입니다.</p>""" else ""
         return page("""<h2>${client.name} 연결</h2><p>$permission</p>
             <p>직접 요청한 연결인지 확인하고 Coredoit 앱에서 발급한 6자리 코드를 입력하세요.</p>$warning
@@ -322,7 +322,7 @@ class OAuthService(
                 json(buildJsonObject {
                     put("resource", resource)
                     putJsonArray("authorization_servers") { add(issuer) }
-                    putJsonArray("scopes_supported") { add(SCOPE); if (!fixtureOnly || fixtureSearch) add(REQUEST) }
+                    putJsonArray("scopes_supported") { add(SCOPE); if (!restrictedClient || restrictedActions) add(REQUEST) }
                     putJsonArray("bearer_methods_supported") { add("header") }
                 })
             "/.well-known/oauth-authorization-server" -> json(buildJsonObject {
@@ -333,7 +333,7 @@ class OAuthService(
                 put("token_endpoint", "$issuer/oauth/token")
                 put("revocation_endpoint", "$issuer/oauth/revoke")
                 putJsonArray("revocation_endpoint_auth_methods_supported") { add("none") }
-                putJsonArray("scopes_supported") { add(SCOPE); if (!fixtureOnly || fixtureSearch) add(REQUEST) }
+                putJsonArray("scopes_supported") { add(SCOPE); if (!restrictedClient || restrictedActions) add(REQUEST) }
                 putJsonArray("response_types_supported") { add("code") }
                 putJsonArray("response_modes_supported") { add("query") }
                 putJsonArray("grant_types_supported") { add("authorization_code") }

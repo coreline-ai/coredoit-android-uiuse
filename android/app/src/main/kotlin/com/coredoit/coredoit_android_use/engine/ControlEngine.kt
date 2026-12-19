@@ -10,10 +10,11 @@ class ControlEngine(
     private val port: ScreenPort,
     private val canRead: () -> Boolean,
     private val canControl: () -> Boolean,
-    private val target: String = "com.coredoit.fixture",
-    private val appLabel: String = "Coredoit Fixture",
+    private val target: String,
+    private val appLabel: String = target,
     private val commands: AppCommands? = null,
     private val consent: ActionConsent? = null,
+    private val browse: Boolean = false,
     private val approvedLaunch: ((() -> Boolean) -> Outcome)? = null,
 ) {
     private val busy = AtomicBoolean()
@@ -27,7 +28,9 @@ class ControlEngine(
         return Status(target, appLabel, canControl())
     }
 
+    fun canBrowse() = browse && consent?.browseGranted() == true
     fun canRequestActions() = consent?.enabled() == true
+    fun lastInput() = consent?.lastInput()
     fun actionStatus() = consent?.status()
 
     private fun checkRead() {
@@ -105,7 +108,18 @@ class ControlEngine(
 
     fun consumeForCapture(id: String): Snapshot = exclusive { Snapshot(id, consume(id)) }
 
-    fun screen(): Snapshot = exclusive { publish(read()) }
+    // Full-screen reads only. Revision churn is not a UI change, and a
+    // truncated tree cannot establish equality. Never retain previous UI data.
+    private var baseline: Pair<String, ByteArray>? = null
+    fun screen(): Snapshot = exclusive {
+        val frame = read()
+        val snapshot = publish(frame)
+        val prior = baseline
+        val digest = if (frame.truncated) null else fingerprint(frame.copy(revision = 0))
+        baseline = digest?.let { snapshot.snapshotId to it }
+        if (prior == null || digest == null) snapshot
+        else snapshot.copy(previousScreenId = prior.first, treeChanged = !prior.second.contentEquals(digest))
+    }
 
     fun waitFor(text: String, timeoutMs: Long = 3000L): Snapshot {
         if (text.isBlank() || timeoutMs !in 1L..10_000L) throw Refused("invalid_arguments")
@@ -175,7 +189,17 @@ class ControlEngine(
         if (command.action != "type" || outcome.outcome != "sent") return outcome
         val observation = try {
             val before = frame.nodes.single { it.id == command.nodeId }
-            val after = if (allowed() && command.value.length < 256) read() else null
+            var after = if (allowed() && command.value.length < 256) read() else null
+            // Some editors update the node after ACTION_SET_TEXT returns. Never write twice.
+            for (delay in listOf(60L, 90L, 100L)) {
+                val current = after ?: break
+                val same = current.nodes.singleOrNull { it.id == before.id && it.resource == before.resource &&
+                    "type" in it.actions } ?: break
+                if (current.windowId != frame.windowId || current.truncated || !allowed() ||
+                    same.text == command.value) break
+                port.awaitChange(current.revision, delay)
+                after = if (allowed()) read() else null
+            }
             val field = after?.nodes?.singleOrNull { it.id == before.id && it.resource == before.resource &&
                 "type" in it.actions }
             when {
@@ -184,6 +208,9 @@ class ControlEngine(
                 field.text == command.value -> "matched"
                 else -> "different"
             }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            "unavailable"
         } catch (_: Exception) { "unavailable" }
         return outcome.copy(display = observation)
     }
@@ -207,6 +234,13 @@ class ControlEngine(
             if (!valid || command.action !in node.actions) throw Refused("invalid_action")
             if (proposal) {
                 if (expected.truncated) throw Refused("unsafe_preview")
+                if (browse && command.action == "scroll") {
+                    val lease = consent?.scrollLease() ?: throw Refused("busy")
+                    return@exclusive try {
+                        perform(expected, command) { canRead() && lease() && !Thread.currentThread().isInterrupted }
+                    } catch (error: Refused) { throw error }
+                      catch (_: Exception) { Outcome("unknown", "delivery_failed") }
+                }
                 checkNotNull(consent).propose(command, node, target, fingerprint(expected.copy(revision = 0)))
                 return@exclusive Outcome("pending_approval")
             }

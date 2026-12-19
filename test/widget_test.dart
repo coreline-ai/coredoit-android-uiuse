@@ -196,11 +196,67 @@ Future<void> tapText(WidgetTester tester, String text) async {
 }
 
 void main() {
+  testWidgets('first use: explicit choice, no technical fields, read only', (
+    tester,
+  ) async {
+    final api = FakeApi();
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    expect(find.text('어떤 앱을 맡길까요?'), findsOneWidget);
+    expect(find.text('Coredoit Fixture'), findsNothing);
+    await tapText(tester, '앱 선택 및 보호');
+    await tapText(tester, '테스트 노트');
+    await tapText(tester, '읽기 전용으로 시작');
+    expect(api.control, isFalse);
+    expect(api.target, 'org.example.notes');
+    expect(find.text('토큰 보기'), findsNothing);
+    expect(find.text('AI 연결됨'), findsNothing);
+    expect(find.text('선택한 앱 열기'), findsOneWidget);
+    await tapText(tester, '세션 중지');
+    expect(api.active, isFalse);
+  });
+
+  testWidgets(
+    'recent shortcut restores no grants; explicit guided image session',
+    (tester) async {
+      final api = FakeApi()..networkState = 'idle';
+      const channel = MethodChannel('coredoit/local');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final starts = <Map>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'recent') return 'org.example.notes';
+        if (call.method == 'start') {
+          starts.add(call.arguments as Map);
+          api.active = true;
+          api.target = 'org.example.notes';
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpAndSettle();
+      await tapText(tester, '최근 앱 · 테스트 노트');
+      expect(starts, isEmpty);
+      expect(api.active, isFalse);
+      await tapText(tester, '탐색과 동작 요청');
+      await tapText(tester, '화면 이미지 공유');
+      await tapText(tester, '탐색 허용하고 시작');
+      expect(starts.single['features'], ['BROWSE', 'IMAGE']);
+      expect(starts.single['control'], isFalse);
+      expect(starts.single['apps'], isEmpty);
+      expect(find.text('외부 AI 연결'), findsOneWidget);
+      await tapText(tester, '세션 중지');
+      await tapText(tester, '최근 앱 · 테스트 노트');
+      expect(find.text('읽기 전용으로 시작'), findsOneWidget);
+      expect(api.active, isFalse);
+    },
+  );
+
   testWidgets('standby is not an active grant and keeps emergency stop', (
     tester,
   ) async {
     final api = FakeApi()..networkState = 'standby_connected';
-    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
     await tester.pumpAndSettle();
     expect(find.text('무선 승인 대기'), findsOneWidget);
     expect(find.text('화면 접근 권한 없음'), findsOneWidget);
@@ -221,8 +277,9 @@ void main() {
 
   testWidgets('standby selection requires local consent', (tester) async {
     final api = FakeApi()..networkState = 'idle';
-    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
     await tester.pumpAndSettle();
+    await tapText(tester, '앱 선택 및 보호');
     await tapText(tester, 'Coredoit Fixture');
     await tapText(tester, '무선 연결 대기 · 30분');
     expect(find.text('무선 대기 시작'), findsOneWidget);
@@ -235,7 +292,7 @@ void main() {
     'preflight never publishes and browser approval needs confirmation and manual recheck',
     (tester) async {
       final api = FakeApi()..networkState = 'idle';
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       expect(api.checks, 0);
       await tapText(tester, '외부 연결 준비 확인');
@@ -270,7 +327,7 @@ void main() {
       final api = FakeApi()
         ..networkState = 'idle'
         ..active = true;
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       for (final result in {
         'login': '기기 등록 필요',
@@ -301,7 +358,7 @@ void main() {
       final api = FakeApi()
         ..connected = false
         ..networkState = 'idle';
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       expect(find.textContaining('1 / 4'), findsOneWidget);
       api.connected = true;
@@ -337,7 +394,7 @@ void main() {
         ..active = true
         ..funnel = true
         ..networkState = 'connected';
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       for (final pair in {
         'waiting': '인터넷에 주소가 등록되기를 기다리고 있습니다',
@@ -385,7 +442,7 @@ void main() {
       ..remoteActions = true
       ..actionId = 'open'
       ..actionSummary = '앱 실행\nCoredoit Fixture';
-    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
     await tester.pumpAndSettle();
     expect(find.textContaining('승인 즉시'), findsOneWidget);
     expect(find.textContaining('10초 안에'), findsNothing);
@@ -403,7 +460,7 @@ void main() {
         ..funnel = true
         ..clientName = 'Test Agent'
         ..canRequestActions = true;
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       await tapText(tester, '클릭·입력 요청 허용');
       await tapText(tester, '취소');
@@ -437,7 +494,7 @@ void main() {
       final api = FakeApi()
         ..active = true
         ..networkState = 'connected';
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       expect(find.text('클릭·입력 요청 허용'), findsNothing);
       api.funnel = true;
@@ -465,7 +522,7 @@ void main() {
         ..networkState = 'idle'
         ..active = true
         ..control = true;
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       expect(find.text('외부 AI 연결'), findsNothing);
       api.control = false;
@@ -501,7 +558,7 @@ void main() {
       ..networkState = 'connected'
       ..funnel = true
       ..pendingId = 'first';
-    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
     await tester.pumpAndSettle();
     expect(find.text('Mock Client'), findsOneWidget);
     expect(find.text('페어링 코드 발급'), findsNothing);
@@ -527,7 +584,7 @@ void main() {
       final api = FakeApi()
         ..active = true
         ..networkState = failure.key;
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       expect(find.text(failure.value), findsOneWidget);
       expect(find.text(FakeApi.endpoint), findsNothing);
@@ -542,7 +599,7 @@ void main() {
       ..active = true
       ..networkState = 'verifying'
       ..funnel = true;
-    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
     await tester.pumpAndSettle();
     expect(find.text('인증서 확인 중'), findsOneWidget);
     expect(find.text(FakeApi.endpoint), findsNothing);
@@ -561,7 +618,7 @@ void main() {
       final api = FakeApi()
         ..networkState = 'idle'
         ..active = true;
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       expect(find.text('기기 연결 정보 삭제'), findsNothing);
       await tapText(tester, 'Tailnet 연결');
@@ -586,7 +643,7 @@ void main() {
       final api = FakeApi()
         ..active = true
         ..networkState = 'connected';
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       expect(find.text(FakeApi.endpoint), findsOneWidget);
       await tapText(tester, '세션 중지');
@@ -605,7 +662,7 @@ void main() {
       final api = FakeApi()
         ..active = true
         ..networkState = 'unavailable';
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       expect(find.text('사용 불가'), findsOneWidget);
       expect(find.text('Tailnet 연결'), findsNothing);
@@ -621,7 +678,7 @@ void main() {
     tester,
   ) async {
     final api = FakeApi()..active = true;
-    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
     await tester.pumpAndSettle();
     final stop = find.text('세션 중지');
     final initialPosition = tester.getCenter(stop);
@@ -656,7 +713,7 @@ void main() {
     tester,
   ) async {
     final api = FakeApi()..active = true;
-    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
     await tester.pumpAndSettle();
     api.fail = true;
     await tester.pump(const Duration(seconds: 3));
@@ -670,7 +727,7 @@ void main() {
     'chooses by package, confirms external control, clears selection on stop',
     (tester) async {
       final api = FakeApi();
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       await tapText(tester, '앱 선택 및 보호');
       await tester.enterText(find.byType(TextField), 'org.example.notes');
@@ -687,10 +744,7 @@ void main() {
       expect(api.target, 'org.example.notes');
       expect(api.control, isTrue);
       await tapText(tester, '세션 중지');
-      expect(
-        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
-        isFalse,
-      );
+      expect(find.byType(CheckboxListTile), findsNothing);
       expect(
         tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
         isFalse,
@@ -702,7 +756,7 @@ void main() {
     'protect and unblock a searchable app while system apps stay fixed',
     (tester) async {
       final api = FakeApi();
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       await tapText(tester, '앱 선택 및 보호');
       expect(find.text('시스템 보호'), findsOneWidget);
@@ -728,7 +782,7 @@ void main() {
     final api = FakeApi()
       ..active = true
       ..pending = pending;
-    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('토큰 보기'));
     await tester.tap(find.text('토큰 보기'));
@@ -753,7 +807,7 @@ void main() {
     tester,
   ) async {
     final api = FakeApi()..fail = true;
-    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
     await tester.pumpAndSettle();
     expect(find.text('세션 시작'), findsNothing);
     api.fail = false;
@@ -765,7 +819,7 @@ void main() {
 
   testWidgets('requires explicit target and starts read-only', (tester) async {
     final api = FakeApi();
-    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
     await tester.pumpAndSettle();
     expect(
       tester
@@ -773,7 +827,7 @@ void main() {
           .onPressed,
       isNull,
     );
-    for (final text in ['Coredoit Fixture', '세션 시작', '토큰 보기']) {
+    for (final text in ['앱 선택 및 보호', 'Coredoit Fixture', '세션 시작', '토큰 보기']) {
       await tester.ensureVisible(find.text(text));
       await tester.tap(find.text(text));
       await tester.pumpAndSettle();
@@ -797,7 +851,7 @@ void main() {
     tester,
   ) async {
     final api = FakeApi()..connected = false;
-    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
     await tester.pumpAndSettle();
     expect(find.text('접근성 설정 열기'), findsOneWidget);
     api.connected = true;
@@ -816,7 +870,7 @@ void main() {
         final api = FakeApi()
           ..active = true
           ..control = true;
-        await tester.pumpWidget(CoredoitApp(api: api));
+        await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('토큰 보기'));
         await tester.tap(find.text('토큰 보기'));
@@ -847,14 +901,14 @@ void main() {
     'reattach keeps native session but never restores a revealed token',
     (tester) async {
       final api = FakeApi()..active = true;
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('토큰 보기'));
       await tester.tap(find.text('토큰 보기'));
       await tester.pumpAndSettle();
       expect(find.text('secret'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       expect(find.text('실행 중'), findsOneWidget);
       expect(find.text('토큰 보기'), findsOneWidget);
@@ -874,7 +928,7 @@ void main() {
           : 1;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       final api = FakeApi()..connected = false;
-      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       final permission = tester.getTopLeft(find.text('접근성 서비스'));

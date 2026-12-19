@@ -6,7 +6,8 @@ data class Node(val id: String, val text: String, val description: String,
 data class Screen(val packageName: String, val windowId: Int, val revision: Long,
     val nodes: List<Node>, val truncated: Boolean)
 
-data class Snapshot(val snapshotId: String, val screen: Screen)
+data class Snapshot(val snapshotId: String, val screen: Screen,
+                    val previousScreenId: String? = null, val treeChanged: Boolean? = null)
 
 val SWIPE_DIRECTIONS = listOf("up", "down", "left", "right")
 

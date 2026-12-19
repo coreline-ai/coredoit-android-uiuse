@@ -1,4 +1,5 @@
 package com.coredoit.coredoit_android_use.oauth
+import com.coredoit.coredoit_android_use.restrictSearch
 
 import com.coredoit.coredoit_android_use.engine.ControlEngine
 import com.coredoit.coredoit_android_use.engine.contract.*
@@ -106,7 +107,7 @@ class OAuthServiceTest {
 
     @Test fun fixtureDiagnosticsSeparatePairingFromAuthenticatedUseAndRevocation() {
         val events = java.util.concurrent.CopyOnWriteArrayList<String>()
-        oauth = OAuthService(issuer, emptyList(), fixtureOnly = true) { active }.apply {
+        oauth = OAuthService(issuer, emptyList(), restrictedClient = true) { active }.apply {
             observe = { events.add(it.name) }
         }
         withServer {
@@ -139,7 +140,7 @@ class OAuthServiceTest {
     }
 
     @Test fun simulatedCimdFixtureReadIsBoundToTargetAndRevocable() {
-        oauth = OAuthService(issuer, emptyList(), fixtureOnly = true) { active }.apply {
+        oauth = OAuthService(issuer, emptyList(), restrictedClient = true) { active }.apply {
             metadata = ChatGptMetadata { FakeHttps(it, DOCUMENT) }
         }
         val client = chat.replace("coredoit-chatgpt", encode(CHATGPT_ID))
@@ -151,7 +152,7 @@ class OAuthServiceTest {
                 error("Fixture read grant must never reach platform actions")
             override fun awaitChange(revision: Long, timeoutMs: Long) = Unit
         }
-        val server = LocalMcpServer(ControlEngine(screen, { active }, { false }), oauth = { oauth })
+        val server = LocalMcpServer(ControlEngine(screen, { active }, { false }, "com.coredoit.fixture", "Coredoit Fixture"), oauth = { oauth })
         port = testPort()
         server.startOn(port, oauth::authorize)
         try {
@@ -183,7 +184,7 @@ class OAuthServiceTest {
                 error("Public write reached the platform")
             override fun awaitChange(revision: Long, timeoutMs: Long) = Unit
         }
-        val server = LocalMcpServer(ControlEngine(screen, { active }, { false }), oauth = { oauth })
+        val server = LocalMcpServer(ControlEngine(screen, { active }, { false }, "com.coredoit.fixture", "Coredoit Fixture"), oauth = { oauth })
         port = testPort()
         server.startOn(port, oauth::authorize)
         try {
@@ -220,7 +221,7 @@ class OAuthServiceTest {
             }
             override fun awaitChange(revision: Long, timeoutMs: Long) = Unit
         }
-        val engine = ControlEngine(screen, { active }, { false }, consent = gate)
+        val engine = ControlEngine(screen, { active }, { false }, "com.coredoit.fixture", "Coredoit Fixture", consent = gate)
         val server = LocalMcpServer(engine, oauth = { oauth })
         port = testPort()
         server.startOn(port, oauth::authorize)
@@ -280,8 +281,8 @@ class OAuthServiceTest {
         request("/oauth/authorize?poll=1", status = 403)
     }
 
-    @Test fun fixtureSearchNeverUpgradesReadOnlyOrAcceptsOtherClients() = withServer {
-        oauth = OAuthService(issuer, emptyList(), fixtureOnly = true, fixtureSearch = true) { active }
+    @Test fun restrictedActionsNeverUpgradesReadOnlyOrAcceptsOtherClients() = withServer {
+        oauth = OAuthService(issuer, emptyList(), restrictedClient = true, restrictedActions = true) { active }
         assertTrue(request("/.well-known/oauth-protected-resource/mcp").contains("phone:request"))
         val query = "resource=$resource&state=a&response_type=code&code_challenge_method=S256&code_challenge=$challenge"
         request("/oauth/authorize?$claude&$query", status = 400)
@@ -291,10 +292,10 @@ class OAuthServiceTest {
     }
 
     @Test fun simulatedChatGptSearchNeedsSeparateApprovalsAndNewSnapshots() {
-        oauth = OAuthService(issuer, emptyList(), fixtureOnly = true, fixtureSearch = true) { active }
+        oauth = OAuthService(issuer, emptyList(), restrictedClient = true, restrictedActions = true) { active }
         oauth.metadata = ChatGptMetadata { FakeHttps(it, DOCUMENT) }
         val client = chat.replace("coredoit-chatgpt", encode(CHATGPT_ID))
-        val gate = com.coredoit.coredoit_android_use.engine.ActionConsent({ now }, fixtureSearchOnly = true) {
+        val gate = com.coredoit.coredoit_android_use.engine.ActionConsent({ now }, restrict = ::restrictSearch) {
             oauth.takeIf { it.canRequest() }?.accessId()
         }
         val pkg = "com.coredoit.fixture"
@@ -315,7 +316,7 @@ class OAuthServiceTest {
             }
             override fun awaitChange(revision: Long, timeoutMs: Long) = Unit
         }
-        val engine = ControlEngine(portAdapter, { active }, { false }, consent = gate)
+        val engine = ControlEngine(portAdapter, { active }, { false }, "com.coredoit.fixture", "Coredoit Fixture", consent = gate)
         val server = LocalMcpServer(engine, oauth = { oauth })
         port = testPort()
         server.startOn(port, oauth::authorize)
@@ -364,7 +365,7 @@ class OAuthServiceTest {
     }
 
     @Test fun fixtureScopeOnly() = withServer {
-        oauth = OAuthService(issuer, emptyList(), fixtureOnly = true) { active }
+        oauth = OAuthService(issuer, emptyList(), restrictedClient = true) { active }
         for (path in listOf("oauth-authorization-server", "oauth-protected-resource/mcp")) {
             val doc = request("/.well-known/$path")
             assertTrue(doc.contains("phone:read"))

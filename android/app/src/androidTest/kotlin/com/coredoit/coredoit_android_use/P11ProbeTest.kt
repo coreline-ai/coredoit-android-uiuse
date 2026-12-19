@@ -5,7 +5,6 @@ import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
 import com.coredoit.coredoit_android_use.automation.Reminders
 import com.coredoit.coredoit_android_use.engine.contract.*
-import com.coredoit.coredoit_android_use.localai.LocalModel
 import org.junit.*
 import java.time.ZonedDateTime
 
@@ -38,12 +37,13 @@ class P11ProbeTest {
     }
 
     @Test fun model() {
+        Assume.assumeTrue(Lab.usb || Lab.restricted)
         val start = SystemClock.elapsedRealtime()
         val nodes = listOf("Cancel", "Search", "Help").mapIndexed { i, title ->
             Node("n$i", title, "", listOf("click"), "", "")
         }
         val snap = Snapshot("qa", Screen("com.coredoit.fixture",1,1,nodes,false))
-        val result = LocalModel.propose(context, "Click Search", snap, emptyList()) { true }
+        val result = Lab.proposal(context, "Click Search", snap, emptyList()) { true }
         inst.sendStatus(0, android.os.Bundle().apply { putLong("elapsedMs", SystemClock.elapsedRealtime()-start) })
         check(result.action == "click" && result.nodeId == "n1") { "Unexpected action" }
     }

@@ -27,7 +27,7 @@ class BridgeProofTest {
                 error("Unexpected input")
             override fun awaitChange(revision: Long, timeoutMs: Long) = error("Unexpected wait")
         }
-        val server = LocalMcpServer(ControlEngine(blocked, { false }, { false }), proof = proof)
+        val server = LocalMcpServer(ControlEngine(blocked, { false }, { false }, "com.coredoit.fixture", "Coredoit Fixture"), proof = proof)
         server.startOn(testPort) { it == "Bearer test-client" }
         try {
             body()

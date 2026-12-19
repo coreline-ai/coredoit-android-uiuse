@@ -4,7 +4,7 @@ import com.coredoit.coredoit_android_use.engine.contract.*
 import java.util.UUID
 
 class ActionConsent(private val clock: () -> Long,
-                    private val fixtureSearchOnly: Boolean = false,
+                    private val restrict: ((Command, Node, String) -> Unit)? = null,
                     private val onRequest: (Request) -> Unit = {},
                     private val owner: () -> String?) {
     class Request(val id: String, val summary: String, val command: Command,
@@ -13,12 +13,19 @@ class ActionConsent(private val clock: () -> Long,
     private var request: Request? = null
     private var approved: Request? = null
     private var until = 0L
+    private var version = 0L
     private var delivering = false
     private var result: String? = null
+    private var display: String? = null
+
+    @Synchronized fun lastInput() = if (enabled()) display else null
 
     @Synchronized fun enable(value: Boolean) {
+        version++
+        delivering = false
         request = null
         result = null
+        display = null
         approved = null
         grant = null
         if (value) grant = checkNotNull(owner())
@@ -34,6 +41,10 @@ class ActionConsent(private val clock: () -> Long,
 
     @Synchronized fun pending(): Request? {
         if (!enabled()) return null
+        if (approved != null && !delivering && clock() >= until) {
+            approved = null
+            result = "expired"
+        }
         if (request != null && clock() >= checkNotNull(request).deadline) {
             request = null
             result = "expired"
@@ -41,10 +52,20 @@ class ActionConsent(private val clock: () -> Long,
         return request
     }
 
+    // An explicit browsing grant never authorizes arbitrary clicks, typing or swipes.
+    // A pending approval temporarily locks dispatch, not the session's permission.
+    @Synchronized fun browseGranted() = restrict == null && enabled()
+
+    @Synchronized fun scrollLease(): (() -> Boolean)? {
+        if (!browseGranted() || pending() != null || approved != null) return null
+        val id = version
+        return { synchronized(this) { enabled() && version == id && request == null && approved == null } }
+    }
+
     @Synchronized fun propose(cmd: Command, node: Node, target: String, fingerprint: ByteArray) {
         if (!enabled()) throw Refused("read_only")
-        if (pending() != null || (approved != null && clock() < until)) throw Refused("busy")
-        if (fixtureSearchOnly && !searchAllowed(cmd, node, target)) throw Refused("outside_fixture_search")
+        if (pending() != null || approved != null) throw Refused("busy")
+        restrict?.invoke(cmd, node, target)
         val label = node.text.ifBlank { node.description }.ifBlank { node.resource }
             .ifBlank { if (cmd.action == "scroll") "스크롤 영역" else "" }
         val unsafe = Regex("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]")
@@ -57,36 +78,26 @@ class ActionConsent(private val clock: () -> Long,
             "type" -> "입력 내용 교체\n「" + cmd.value + "」"
             else -> throw Refused("read_only")
         }
+        display = null
         result = "pending_approval"
         request = Request(UUID.randomUUID().toString(), "$target\n대상 「$label」 " + node.bounds + "\n$action",
             cmd, fingerprint, clock() + 60_000)
         onRequest(checkNotNull(request))
     }
 
-    // Never use visible text alone to identify a field or result.
-    private fun searchAllowed(cmd: Command, node: Node, target: String): Boolean {
-        if (target != "com.coredoit.fixture" || node.id != cmd.nodeId) return false
-        return when (node.resource) {
-            "$target:id/search_query" -> cmd.action == "click" ||
-                (cmd.action == "type" && cmd.value.matches(Regex("[가-힣A-Za-z0-9 ·-]{1,40}")))
-            "$target:id/busan_row" -> cmd.action == "click" && node.text == "바다 연구소 · 부산"
-            "$target:id/reset_search" -> cmd.action == "click" && node.text == "다시 검색"
-            else -> false
-        }
-    }
-
     @Synchronized fun proposeLaunch(target: String) {
-        if (fixtureSearchOnly) throw Refused("read_only")
+        if (restrict != null) throw Refused("read_only")
         if (!enabled()) throw Refused("read_only")
-        if (pending() != null || (approved != null && clock() < until)) throw Refused("busy")
+        if (pending() != null || approved != null) throw Refused("busy")
         request = Request(UUID.randomUUID().toString(), "앱 실행\n$target",
             Command("open_app", "", "", target), ByteArray(0), clock() + 60_000)
+        onRequest(checkNotNull(request))
+        display = null
         result = "pending_approval"
     }
 
     @Synchronized fun status(): String? {
         pending()
-        if (approved != null && clock() >= until && !delivering) return "expired"
         return result
     }
 
@@ -112,6 +123,7 @@ class ActionConsent(private val clock: () -> Long,
         if (approved === item) {
             approved = null
             delivering = false
+            display = if (item.command.action == "type") outcome.display else null
             result = outcome.errorCode ?: outcome.outcome
         }
     }

@@ -4,7 +4,8 @@ import com.coredoit.coredoit_android_use.engine.contract.Command
 import com.coredoit.coredoit_android_use.engine.contract.Screen
 
 /** A local, explicit debug grant. Never infer consent from the remote type request. */
-internal class KeepPasteScope private constructor(val title: String, val items: List<String>) {
+internal class KeepPasteScope private constructor(val title: String, val items: List<String>) : PasteRule {
+    override val target = PACKAGE
     companion object {
         const val PACKAGE = "com.google.android.keep"
         private const val ID = "$PACKAGE:id/"
@@ -21,7 +22,7 @@ internal class KeepPasteScope private constructor(val title: String, val items: 
 
     private val used = mutableSetOf<String>()
 
-    @Synchronized fun claim(screen: Screen, command: Command, focused: Boolean): Boolean {
+    @Synchronized override fun claim(screen: Screen, command: Command, focused: Boolean): Boolean {
         if (!focused || screen.truncated || screen.packageName != PACKAGE ||
             command.action != "type" || command.value !in items) return false
         val editor = screen.nodes.singleOrNull { it.resource == ID + "editable_title" } ?: return false

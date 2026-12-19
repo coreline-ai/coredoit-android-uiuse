@@ -55,7 +55,7 @@ internal class FixtureOAuthPrompt(
                 val flow = auth ?: return@setOnClickListener
                 val id = request ?: return@setOnClickListener
                 if (approved || !current() || !hasWindowFocus() ||
-                    app.fixtureAuth(epoch) !== flow || !flow.approve(id)) {
+                    app.preparedAuth(epoch) !== flow || !flow.approve(id)) {
                     box.dismiss()
                     return@setOnClickListener
                 }
@@ -79,7 +79,7 @@ internal class FixtureOAuthPrompt(
 
     private fun update() {
         if (!current()) return box.dismiss()
-        val flow = app.fixtureAuth(epoch)
+        val flow = app.preparedAuth(epoch)
         if (auth == null) {
             if (flow != null) {
                 if (flow.pending() != null || flow.accessId() != null) return box.dismiss()
@@ -94,7 +94,7 @@ internal class FixtureOAuthPrompt(
         } else if (approved) {
             if (flow.accessId() != null) {
                 if (box.window?.decorView?.hasWindowFocus() != true) return box.dismiss()
-                launched = runCatching { app.openPairedFixture(activity, epoch, flow) }.isSuccess
+                launched = runCatching { app.openPairedTarget(activity, epoch, flow) }.isSuccess
                 return box.dismiss()
             }
         } else {

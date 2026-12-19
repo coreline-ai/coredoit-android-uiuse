@@ -19,7 +19,7 @@ class NetworkProbeTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = File(context.applicationInfo.nativeLibraryDir, "libcoredoit_tsnet.so")
         val proof = BridgeProof()
-        val engine = ControlEngine(AndroidScreenPort("com.coredoit.fixture"), { false }, { false })
+        val engine = ControlEngine(AndroidScreenPort("com.coredoit.fixture"), { false }, { false }, "com.coredoit.fixture", "Coredoit Fixture")
         val server = LocalMcpServer(engine, proof = proof)
         fun verify(key: BridgeProof): String {
             val p = ProcessBuilder(file.path, "--bridge-test").start()

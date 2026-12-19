@@ -12,7 +12,7 @@ val probeLibs = layout.buildDirectory.dir("generated/coredoitNetworkProbe/jniLib
 
 if (networkProbeEnabled) {
     val binary = networkSource.file("build/coredoit-tsnet-android-arm64").asFile
-    val expected = "359f92b16b122f1e950dc8d97924493d957763c7a64f9f2df123d7b92e0d7a3c"
+    val expected = "dc448eea4f1856171ca14bb90e03dfe5343d0a52dccdf1a79821e468189af42c"
     val stage = tasks.register<Sync>("stageCoredoitNetworkProbe") {
         inputs.property("expectedDigest", expected)
         inputs.file(binary)
@@ -31,11 +31,30 @@ if (networkProbeEnabled) {
     tasks.named("preBuild").configure { dependsOn(stage) }
 }
 
+// Reject distribution variants under the legacy lab flag; never fall back to
+// a more permissive product policy for a requested restricted build.
+androidComponents.beforeVariants { variant ->
+    if (providers.gradleProperty("coredoitP11").orNull == "true" && variant.buildType != "debug")
+        variant.enable = false
+}
+
 android {
     namespace = "com.coredoit.coredoit_android_use"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
+    // Device-lab entry points never ship in the standard engine.
+    val lab = providers.gradleProperty("coredoitP11").orNull == "true"
+    if (lab) {
+        sourceSets["debug"].java.srcDirs("src/debug/trial", "src/debug/policy")
+    } else {
+        sourceSets["debug"].java.srcDir("src/standard/kotlin")
+        sourceSets["testDebug"].java.srcDir("src/debug/policy")
+    }
+    sourceSets.matching { it.name == "profile" || it.name == "release" }.all {
+        java.srcDir("src/standard/kotlin")
+    }
+    sourceSets["testRelease"].java.srcDir("src/debug/policy")
     sourceSets["test"].java.srcDir("src/sharedTest/kotlin")
     sourceSets["androidTest"].java.srcDir("src/sharedTest/kotlin")
     sourceSets["androidTest"].java.srcDir("src/sharedDeviceTest/kotlin")
@@ -74,7 +93,7 @@ android {
         applicationId = "com.coredoit.coredoit_android_use"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = if (providers.gradleProperty("coredoitP11").orNull == "true") 29 else 30
+        minSdk = 29
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -83,6 +102,7 @@ android {
 
     buildTypes {
         release {
+            proguardFiles("runtime-reflection.pro")
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
@@ -103,7 +123,9 @@ flutter {
 dependencies {
     implementation("com.google.mlkit:text-recognition-korean:16.0.1")
     implementation("androidx.work:work-runtime:2.10.1")
-    implementation("com.google.mediapipe:tasks-genai:0.10.24")
+    if (providers.gradleProperty("coredoitP11").orNull == "true") {
+        implementation("com.google.mediapipe:tasks-genai:0.10.24")
+    }
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("junit:junit:4.13.2")

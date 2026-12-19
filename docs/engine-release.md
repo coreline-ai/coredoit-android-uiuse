@@ -1,0 +1,76 @@
+# Coredoit Android Use · P0–P1 배포 후보
+
+**기기가 화면을 관찰하고 명령을 실행한다. 외부 MCP 클라이언트가 다음 행동과 업무 완료를 판단한다.**
+이 문서는 일반판 기준이다. 앱별 정답이나 특정 기기용 실험은 일반판의 동작 계약이 아니다.
+
+## 처음 쓰는 사람에게
+
+- **네트워크판**을 사용한다. 안드로이드 10 이상, arm64용이다. USB판은 개발용이며 두 버전의 앱 ID가 같아 동시에 설치할 수 없다. 현재 빌드는 개발 키로 서명한 release APK로, 정식 유통본은 아니다.
+- **최초 한 번**: 접근성 설정에서 서비스를 켠다. 사설망으로 연결할 때는 같은 Tailscale 네트워크에 참여한다. 원격 AI 서비스를 연결할 때는 해당 서비스에서 맞춤 MCP 주소를 등록하고 기기에서 인증한다. 네트워크판의 스마트폰 사용 단계에는 ADB·터미널이 필요 없다. 외부 클라이언트 등록 자체가 자동화된 것은 아니다.
+- **다음 사용부터**: 최근 앱을 선택하거나 다른 앱을 고른다. 선택 기억은 앱 식별 정보만 보관하며 업데이트·교체·보호 여부를 다시 확인한다. 권한이나 세션을 되살리지 않는다. 사설망에서는 **이 설정으로 사설망 시작**이 앱 세션과 사설 연결을 함께 시작한다. 새 연결은 번호를 한 번 대조한다.
+- **첫 작업**: 선택한 앱을 열고 연결된 AI에 “지금 화면에서 선택 가능한 항목을 요약해 줘”라고 요청한다. 기본은 읽기 전용이다. 탐색과 동작 요청을 선택한 경우에만 허용한 스크롤이 별도 확인 없이 실행된다. 사진은 필요할 때만 공유한다.
+- **종료**: 세션 중지, 화면 꺼짐 또는 10분 만료로 종료한다. 공개 연결에서 서비스 권한만 회수해도 인터넷 공개 주소가 닫히는 것은 아니다. 공개 종료는 연결 해제 또는 세션 중지로 확인한다.
+
+자세한 연결 절차: [앱 사용 안내](../README.md#처음-사용하는-분께) · [개발자용 브리지](../tool/smoke/README.md)
+
+## 어느 연결에서 무엇을 할 수 있나
+
+| 동작 | 기기 로컬 / USB판 | 사설망 | 인터넷 OAuth |
+|---|---|---|---|
+| 상태, 접근성 노드·텍스트 조회, 찾기, 대기 | 허용 앱 | 허용 앱 | 승인한 한 앱 |
+| 화면 이미지 | 선택 및 장별 확인 | 동일 | 동일, 읽기 권한 필요 |
+| 탐색 모드의 스크롤 | 즉시 | 즉시 | 동작 요청 권한 및 기기 허용 후 즉시 |
+| 탐색 모드의 앱 실행·클릭·입력 | 건별 확인 | 건별 확인 | 동작 요청 권한 및 기기 허용 후 건별 확인 |
+| 미리 선택한 앱 간 전환 | 최대 4개 중 한 앱씩 | 동일 | 불가 |
+| 별도 전체 제어 | 고급 설정 | 별도 허용 시 가능 | 불가 |
+
+전체 제어는 클릭·입력도 즉시 실행할 수 있어 탐색 모드와 다르다. 인터넷은 기본적으로 비공개이며 공개 시 인증 페이지에는 인터넷 사용자가 접근할 수 있다. OAuth 읽기는 `phone:read`, 동작 요청은 추가로 `phone:request`와 기기 설정이 필요하다. **읽기 전용으로 등록된 기존 클라이언트의 권한은 자동으로 확대되지 않는다.** 공개 연결을 켜도 사설망의 앱 그룹을 공개하지 않는다. 공개 전용 주소는 같은 Tailnet에서 사설 주소로 해석될 경우 연결되지 않을 수 있다. 사설 연결과 공개 연결을 동시에 열지 않는다.
+
+## 외부 AI가 확인할 계약
+
+1. 인증 후 `tools/list`와 `android_status`로 실제 도구와 권한을 확인한다. `canControl`, `canRequestActions`, `canScroll`, `canSwitch`, `canRequestImage`는 각각 별도 권한이다. 도구가 보이는 것만으로 제어가 허용되지 않는다. 브리지 변경 전부터 떠 있던 클라이언트는 재시작한다.
+2. `android_screen`은 현재 패키지·창·노드·텍스트·가능한 동작과 일회용 `snapshotId`를 반환한다. 이미지가 아니다. 연속된 두 전체 조회가 모두 잘리지 않았다면 `previousScreenId`와 `treeChanged`도 반환한다. 비교 대상은 창과 UI 노드이며 이벤트 번호만 바뀐 경우는 변화로 세지 않는다. 화면 변화는 저장이나 성공을 의미하지 않는다. 다른 앱, 오래된 참조, 비밀번호와 보호 대상에 제한이 있다. 접근성 정보가 부족한 화면에서 모든 UI를 제어할 수 있는 것은 아니다.
+3. 이미지가 필요하면 `android_screenshot(snapshotId)`을 요청한다. `pending_approval`은 전송 성공이 아니다. 2초 후 **같은 ID**로 확인한다. 기기 미리보기에서 최대 60초 안에 허용하면 약 15초간 한 번 받을 수 있다. 응답은 `frameId`와 MCP `image/jpeg`(긴 변 최대 1280px, 인코딩 전 최대 1MiB)이다. 승인된 프레임은 파일로 저장하지 않는다. Android 10–13은 세션 시작 시 [MediaProjection](https://developer.android.com/media/grow/media-projection) 동의를 받아 앱 영역을 자르고, 14 이상은 창 캡처를 사용한다. 회전·가림·민감 필드 등으로 거부되면 이미지가 없는 상태로 판단한다.
+4. 이미지 수신이나 앱 전환 후에는 화면을 새로 읽는다. `android_list_apps`에서 `canSwitch`로 표시된 대상만 `android_switch_app`을 요청한다. 전환은 동시 조작이 아니다. 노드와 실행할 명령은 외부에서 정한다.
+5. 클릭·입력이 `pending_approval`이면 같은 명령을 다시 보내지 않는다. `android_status.lastAction`으로 확인한다. 탐색 권한이 있어도 승인 대기 중에는 스크롤을 실행할 수 없다. `sent`는 명령 전달, `display: matched`는 직후 문자 일치다. `persistence: unverified`는 저장 미검증이다. 저장이 목표라면 외부 클라이언트가 목록을 확인하고 같은 항목을 다시 열어 내용을 대조해야 한다.
+6. 사설 브리지에서 일시 단절 시 60초 내 새 `android_screen`을 요청하면 기존 인증으로 대상·권한을 재확인한다. 중단된 명령은 재전송하지 않는다. 앱·권한 불일치나 만료 시 연결을 닫는다. 새 사설 페어링이 성립하면 수동 세션 토큰 대신 페어링된 자격으로만 접근한다.
+
+## 검증한 것과 아직 증명하지 못한 것
+
+- **빌드 및 회귀**: Flutter 분석·위젯 테스트, Kotlin 단위 테스트, Android 기기 테스트 소스 컴파일, Go 모듈 검사·테스트, Python 브리지·범위 검사. 기기 테스트 소스 컴파일은 기기 테스트 실행을 의미하지 않는다.
+- **MCP 전송**: [ImageWireTest](../android/app/src/test/kotlin/com/coredoit/coredoit_android_use/mcp/ImageWireTest.kt)에서 실제 인증된 루프백 HTTP/MCP 경로로 승인 대기 → JVM에서 생성한 JPEG 전달 및 재디코딩 → 권한 철회 후 401을 확인한다. 실기기 스크린샷 생성이나 ChatGPT 수신 성공을 의미하지 않는다.
+- **미검증**: P11에 네트워크판을 업데이트해 관리 화면 실행까지 확인했다. 인터넷 공개는 하지 않았다. 일반 앱에서 실제 캡처를 외부 AI가 해석해 다음 동작을 바꾸고 새 화면으로 결과를 확인하는 전 과정, 최초 설치자의 단독 사용성, 제조사별 호환성은 아직 확인되지 않았다. [이전 외부 AI 검증](engine-state.md)은 별도 실험판의 기록이다.
+
+## 재빌드
+
+Flutter SDK, Android SDK와 JDK, Gradle 9.1.0, Go 1.27.5 환경에서 실행한다. Android의 SDK 경로 설정과 개발 키가 필요하다. Gradle 실행 파일이 PATH에 없다면 `GRADLE`에 전체 경로를 지정한다. `coredoitP11` 옵션은 표준판에서 쓰지 않는다.
+
+```sh
+set -eu
+flutter pub get
+flutter analyze --no-pub
+flutter test --no-pub
+python3 -B tool/engine_guard.py
+python3 -B tool/test_engine_guard.py
+python3 -B -m unittest discover -s tool/smoke
+sh network/build.sh
+mkdir -p build/distributions
+build_apk() {
+  name=$1
+  shift
+  (cd android && "${GRADLE:-gradle}" :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin \
+    :app:assembleRelease -Ptarget-platform=android-arm64 "$@")
+  cp build/app/outputs/flutter-apk/app-release.apk "build/distributions/coredoit-android-use-$name-arm64.apk"
+}
+# Dart define: WIRELESS_ONLY=true
+build_apk network -PcoredoitNetworkProbe=true -Pdart-defines=V0lSRUxFU1NfT05MWT10cnVl
+build_apk usb
+shasum -a 256 build/distributions/*.apk
+```
+
+생성 경로는 Git 추적 밖의 `build/distributions/`이다. 아래 값은 이번 빌드 파일 기준으로, 서명 키·환경이 달라지면 달라질 수 있다.
+
+```text
+b4dd93b22991e6ce2f5f2ec93bd610a0cfa05303f531f449afb5548a5287f895  coredoit-android-use-network-arm64.apk
+9fc6b4a87a5eca2414f42f6e04326bf9e3a35eabb371206c77374591e8d77cd2  coredoit-android-use-usb-arm64.apk
+```

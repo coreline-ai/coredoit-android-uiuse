@@ -28,6 +28,7 @@ void main() {
                       app('blocked', protected: true),
                       app('second'),
                     ],
+                    lab: true,
                   );
                 },
                 child: const Text('open'),

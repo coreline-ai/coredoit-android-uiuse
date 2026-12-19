@@ -5,7 +5,7 @@ import org.junit.Test
 
 class SessionManagerTest {
     private var now = 1000L
-    private val sessions = SessionManager { now }
+    private val sessions = SessionManager({ it == "com.coredoit.fixture" }) { now }
     private val fixture = "com.coredoit.fixture"
 
     @Test fun historyIsBoundedAndAcceptsOnlyKnownNames() {
@@ -22,7 +22,7 @@ class SessionManagerTest {
     @Test fun processRestartRejectsPriorCredential() {
         sessions.start(fixture, true)
         val auth = "Bearer ${sessions.token}"
-        val next = SessionManager { now }
+        val next = SessionManager({ it == "com.coredoit.fixture" }) { now }
         assertFalse(next.active)
         next.start(fixture, true)
         assertFalse(next.authorize(auth))

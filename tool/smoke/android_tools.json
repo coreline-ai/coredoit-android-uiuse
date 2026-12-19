@@ -16,7 +16,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "List only the app authorized for this session."
+      "description": "List the active app and any alternatives. Only canSwitch entries are switch targets."
     },
     {
       "name": "android_open_app",
@@ -85,7 +85,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Read a fresh snapshot of the authorized screen."
+      "description": "Read the current UI. Optional previousScreenId and treeChanged compare complete screen reads, not pixels or persistence. Verify the expected result before claiming completion."
     },
     {
       "name": "android_wait",

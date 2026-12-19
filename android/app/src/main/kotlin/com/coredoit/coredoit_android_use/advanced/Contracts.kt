@@ -3,11 +3,15 @@ package com.coredoit.coredoit_android_use.advanced
 import android.graphics.Bitmap
 import com.coredoit.coredoit_android_use.engine.contract.Snapshot
 
-enum class Feature { IMAGE, OCR, SWITCH, REPEAT, AI }
+enum class Feature(val laboratoryOnly: Boolean = false) { IMAGE, OCR, BROWSE, SWITCH, REPEAT, AI(true) }
 
 /** The identity of the grant matters even if a new session selects the same apps. */
 class Grant(val apps: Set<String>, val features: Set<Feature>, val expiresAt: Long) {
-    init { require((apps.size in 1..3 || (apps.size == 4 && features == setOf(Feature.SWITCH))) && apps.none(String::isBlank)) }
+    init {
+        val group = apps.size == 4 && Feature.SWITCH in features &&
+            features.all { it in setOf(Feature.SWITCH, Feature.BROWSE, Feature.IMAGE) }
+        require((apps.size in 1..3 || group) && apps.none(String::isBlank))
+    }
     fun allows(current: Grant?, feature: Feature, pkg: String, now: Long) =
         this === current && now < expiresAt && feature in features && pkg in apps
 }

@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import com.coredoit.coredoit_android_use.access.ControlService
-import com.coredoit.coredoit_android_use.session.FixturePreparation
+import com.coredoit.coredoit_android_use.session.SessionPreparation
 import com.coredoit.coredoit_android_use.session.ApprovalAttempt
 
 class UsbApprovalProvider : ContentProvider() {
@@ -19,13 +19,13 @@ class UsbApprovalProvider : ContentProvider() {
         check(Binder.getCallingUid() == 2000) // Android shell
         val denied = Bundle.EMPTY
         if (Looper.myLooper() == Looper.getMainLooper()) return denied
-        if (BuildConfig.DEBUG && BuildConfig.P11_FIXTURE_USB && method == "approval_status") {
+        if (BuildConfig.DEBUG && Lab.usb && method == "approval_status") {
             val event = lastEvent
             val code = if (SystemClock.elapsedRealtime() - event.second < 120_000) event.first else "idle"
             return Bundle().apply { putString("state", code) }
         }
-        if (BuildConfig.DEBUG && BuildConfig.P11_FIXTURE_USB &&
-            method in setOf("prepare_fixture", "finish_fixture_read")) {
+        if (BuildConfig.DEBUG && Lab.usb &&
+            method in setOf(Lab.prepare, Lab.finish)) {
             val future = CompletableFuture<String>()
             val app = context!!.applicationContext as ControlApplication
             Handler(Looper.getMainLooper()).post {
@@ -34,8 +34,8 @@ class UsbApprovalProvider : ContentProvider() {
                 val read = preparedRead
                 val state = when {
                     busy.get() -> "busy"
-                    method == "finish_fixture_read" -> {
-                        if (read != null && app.fixtureGrant(read, false) != null && app.stopIfCurrent(read)) {
+                    method == Lab.finish -> {
+                        if (read != null && app.preparedGrant(read, false) != null && app.stopIfCurrent(read)) {
                             preparedRead = null
                             "stopped"
                         } else "not_prepared_read"
@@ -43,7 +43,7 @@ class UsbApprovalProvider : ContentProvider() {
                     !ControlService.connected -> "accessibility"
                     !ControlService.ready() -> "locked"
                     activity == null || !activity.hasWindowFocus() -> "no_focus"
-                    else -> activity.fixturePreparation.prepare(arg, app.idleEpoch()).also {
+                    else -> activity.preparation.prepare(arg, app.idleEpoch()).also {
                         if (it == "ready") record("prepared")
                     }
                 }
@@ -55,8 +55,8 @@ class UsbApprovalProvider : ContentProvider() {
         }
         if (method != "approve") return denied
         // Old bridges stop waiting after 36s. Only opt-in P11 debug clients allow longer.
-        return prompt(null, extended = BuildConfig.DEBUG && BuildConfig.P11_FIXTURE_USB &&
-            arg == "p11_window_45")
+        return prompt(null, extended = BuildConfig.DEBUG && Lab.usb &&
+            arg == Lab.extended)
     }
 
     companion object {
@@ -73,7 +73,7 @@ class UsbApprovalProvider : ContentProvider() {
 
         private fun denied(code: String) = Bundle().apply { putString("state", code) }
 
-        private fun startFixture(activity: MainActivity, req: FixturePreparation.Request,
+        private fun startPrepared(activity: MainActivity, req: SessionPreparation.Request,
                                  attempt: ApprovalAttempt) {
             val app = activity.application as ControlApplication
             fun current() = foreground === activity && ControlService.ready()
@@ -88,17 +88,17 @@ class UsbApprovalProvider : ContentProvider() {
                 return
             }
             val id = req.epoch + 1
-            app.start("com.coredoit.fixture", req.control, { started ->
-                val token = if (started.isSuccess && current()) app.fixtureGrant(id, req.control) else null
+            app.start(Lab.target, req.control, { started ->
+                val token = if (started.isSuccess && current()) app.preparedGrant(id, req.control) else null
                 if (token == null || !attempt.grant(token)) {
                     if (started.isSuccess) app.stopIfCurrent(id)
                     attempt.fail(if (started.isFailure) "start_failed" else "session_changed")
                     return@start
                 }
-                // Only the local read approval button opens Fixture. Control launches via MCP.
+                // Only the local read approval button opens the approved target. Control launches via MCP.
                 if (!req.control) {
                     preparedRead = id
-                    runCatching { app.launchApprovedFixture(activity, id) }
+                    runCatching { app.launchPreparedTarget(activity, id) }
                 }
             }, idle = req.epoch)
         }
@@ -121,7 +121,7 @@ class UsbApprovalProvider : ContentProvider() {
                 val app = activity.application as ControlApplication
                 val state = app.status(true)
                 val token = state.token
-                val req = if (number == null) activity.fixturePreparation.take() else null
+                val req = if (number == null) activity.preparation.take() else null
                 val problem = when {
                     foreground !== activity -> "no_foreground"
                     !ControlService.connected -> "accessibility"
@@ -129,15 +129,17 @@ class UsbApprovalProvider : ContentProvider() {
                     !activity.hasWindowFocus() -> "no_focus"
                     state.funnel == true -> "public_mode"
                     req == null && token == null -> "no_session"
-                    req != null && !activity.fixturePreparation.valid(req, app.idleEpoch()) -> "preparation_invalid"
+                    req != null && !activity.preparation.valid(req, app.idleEpoch()) -> "preparation_invalid"
                     else -> null
                 }
                 if (problem != null) {
                     attempt.fail(problem)
                     return@post
                 }
-                val scope = if (req?.control ?: state.control) "화면 읽기 및 제어" else "화면 읽기만"
-                val target = if (req != null) "Coredoit Fixture (com.coredoit.fixture)" else state.target
+                val scope = if (req != null) {
+                    if (req.control) "화면 읽기 및 제어" else "화면 읽기만"
+                } else app.scopeSummary(state.control)
+                val target = if (req != null) Lab.target else state.target
                 val title = if (req == null) "컴퓨터 연결을 승인할까요?" else "USB 세션을 시작할까요?"
                 val confirm = when (req?.control) {
                     true -> "제어 승인"
@@ -159,7 +161,7 @@ class UsbApprovalProvider : ContentProvider() {
                         attempt.focused()
                         if (req != null) {
                             starting = true
-                            startFixture(activity, req, attempt)
+                            startPrepared(activity, req, attempt)
                             return@setPositiveButton
                         }
                         val now = app.status(true)

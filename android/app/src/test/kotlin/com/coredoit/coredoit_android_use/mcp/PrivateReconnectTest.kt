@@ -20,7 +20,7 @@ class PrivateReconnectTest {
         }
         val server = LocalMcpServer(null, sessionEngine = {
             val generation = window.current()
-            ControlEngine(screen, { generation != null && window.current() == generation }, { false })
+            ControlEngine(screen, { generation != null && window.current() == generation }, { false }, "com.coredoit.fixture", "Coredoit Fixture")
         })
         var token: String? = null
         val init = """{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}"""

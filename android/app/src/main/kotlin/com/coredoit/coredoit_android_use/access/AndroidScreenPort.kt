@@ -10,6 +10,11 @@ import android.view.accessibility.AccessibilityNodeInfo as Info
 import android.view.accessibility.AccessibilityWindowInfo as Window
 import com.coredoit.coredoit_android_use.engine.contract.*
 
+internal interface PasteRule {
+    val target: String
+    fun claim(screen: Screen, command: Command, focused: Boolean): Boolean
+}
+
 /** Synchronous worker-thread adapter. Accessibility callbacks only advance the revision. */
 class AndroidScreenPort(target: String) : WindowPort(
     target = target,
@@ -20,9 +25,9 @@ class AndroidScreenPort(target: String) : WindowPort(
 open class WindowPort(
     private val available: () -> Boolean,
     private val windowsProvider: () -> List<Window>,
-    internal val target: String = "com.coredoit.fixture",
+    internal val target: String,
 ) : ScreenPort {
-    internal var pasteScope: KeepPasteScope? = null
+    internal var pasteScope: PasteRule? = null
     private companion object {
         private const val MAX_NODES = 256
         private const val MAX_DEPTH = 24
@@ -213,7 +218,7 @@ open class WindowPort(
                         throw Refused("paste_scope_or_focus")
                     if (!allowed()) throw Refused("unauthorized")
                     // Never read a previous clip, select existing text, or retry a write.
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Coredoit test", command.value))
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Coredoit", command.value))
                     if (!selected.refresh() || !selected.isFocused ||
                         describe(selected, command.nodeId, focus) != nodes.single { it.id == command.nodeId } ||
                         focus() != focus || start != revision || !allowed()) throw Refused("paste_cancelled")

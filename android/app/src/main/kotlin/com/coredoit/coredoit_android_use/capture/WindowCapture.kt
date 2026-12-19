@@ -29,36 +29,69 @@ object WindowCapture {
 
     private fun deny(): Nothing = throw Refused("unsafe_capture")
 
-    @TargetApi(34)
     private fun inspect(service: AccessibilityService, snapshot: Snapshot, valid: () -> Boolean): Rect {
         val screen = snapshot.screen
         if (!valid() || screen.truncated) deny()
         val windows = service.windows
-        val app = windows.singleOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION } ?: deny()
-        if (app.id != screen.windowId || !app.isActive || !app.isFocused || app.isInPictureInPictureMode) deny()
-        val area = Rect().also(app::getBoundsInScreen)
-        if (area.isEmpty) deny()
-        for (other in windows) {
-            if (other === app) continue
-            if (other.isActive || other.isFocused ||
-                (other.layer >= app.layer && Rect.intersects(area, Rect().also(other::getBoundsInScreen)))) deny()
+        try {
+            val app = windows.singleOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION } ?: deny()
+            if (app.id != screen.windowId || !app.isActive || !app.isFocused || app.isInPictureInPictureMode) deny()
+            val area = Rect().also(app::getBoundsInScreen)
+            if (area.isEmpty) deny()
+            for (other in windows) {
+                if (other === app) continue
+                if (other.isActive || other.isFocused) deny()
+                val overlap = Rect().also(other::getBoundsInScreen)
+                if (other.layer < app.layer || !overlap.intersect(area)) continue
+                if (Build.VERSION.SDK_INT >= 34 || other.type != AccessibilityWindowInfo.TYPE_SYSTEM) deny()
+                // Crop the *entire* edge, not just the overlay's visible pixels.
+                when {
+                    overlap.height() <= area.height() / 10 && overlap.top == area.top ->
+                        area.top = overlap.bottom
+                    overlap.height() <= area.height() / 10 && overlap.bottom == area.bottom ->
+                        area.bottom = overlap.top
+                    overlap.width() <= area.width() / 10 && overlap.left == area.left ->
+                        area.left = overlap.right
+                    overlap.width() <= area.width() / 10 && overlap.right == area.right ->
+                        area.right = overlap.left
+                    else -> deny()
+                }
+            }
+            var count = 0
+            fun checkNode(node: AccessibilityNodeInfo, depth: Int) {
+                if (++count > 256 || depth > 24 || node.windowId != screen.windowId ||
+                    node.packageName?.toString() != screen.packageName || node.isPassword ||
+                    (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive) || password(node.inputType)) deny()
+                for (i in 0 until node.childCount) {
+                    val child = node.getChild(i) ?: deny()
+                    try { checkNode(child, depth + 1) } finally { if (Build.VERSION.SDK_INT < 33) child.recycle() }
+                }
+            }
+            val root = app.root ?: deny()
+            try { checkNode(root, 0) } finally { if (Build.VERSION.SDK_INT < 33) root.recycle() }
+            if (!valid()) deny()
+            return area
+        } finally {
+            if (Build.VERSION.SDK_INT < 33) windows.forEach { it.recycle() }
         }
-        var count = 0
-        fun checkNode(node: AccessibilityNodeInfo, depth: Int) {
-            if (++count > 256 || depth > 24 || node.windowId != screen.windowId ||
-                node.packageName?.toString() != screen.packageName || node.isPassword ||
-                node.isAccessibilityDataSensitive || password(node.inputType)) deny()
-            for (i in 0 until node.childCount) checkNode(node.getChild(i) ?: deny(), depth + 1)
-        }
-        checkNode(app.root ?: deny(), 0)
-        if (!valid()) deny()
-        return area
     }
 
     /** Off-main only. Caller owns the returned bitmap and must recycle it. */
     fun capture(service: AccessibilityService, snapshot: Snapshot, valid: () -> Boolean): Frame {
-        if (Build.VERSION.SDK_INT < 34) throw Refused("unsupported_capture")
         val area = inspect(service, snapshot, valid)
+        if (Build.VERSION.SDK_INT >= 34) return window(service, snapshot, valid, area)
+        val pixels = ProjectionService.frame(area, valid)
+        try {
+            if (inspect(service, snapshot, valid) != area || !valid()) deny()
+            return Frame(snapshot, pixels)
+        } catch (e: Throwable) {
+            pixels.recycle()
+            throw e
+        }
+    }
+
+    @TargetApi(34)
+    private fun window(service: AccessibilityService, snapshot: Snapshot, valid: () -> Boolean, area: Rect): Frame {
         val pending = CompletableFuture<AccessibilityService.ScreenshotResult?>()
         try {
             service.takeScreenshotOfWindow(snapshot.screen.windowId, service.mainExecutor,

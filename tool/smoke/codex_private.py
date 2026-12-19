@@ -88,7 +88,7 @@ if __name__ == "__main__":
     mode.add_argument("--probe", action="store_true", help="Check HTTPS, never request pairing")
     parser.add_argument("--workflow", action="store_true", help="Require the exact private four-app switch contract")
     parser.add_argument("--package", action="append", help="Allowed package, repeat for OEM variants")
-    parser.add_argument("--scope", choices=("read", "control"))
+    parser.add_argument("--scope", choices=("read", "control", "browse"))
     args = parser.parse_args()
     if args.workflow:
         if args.probe or args.package or args.scope:
@@ -109,4 +109,4 @@ if __name__ == "__main__":
         parser.error("Use --package and --scope together with exact Android package names")
     scope = (frozenset(args.package), args.scope) if args.package else None
     serve_offline(Session(lambda: paired_client(args.notice), connected, private=True,
-                          private_scope=scope, workflow=args.workflow))
+                          private_scope=scope, workflow=args.workflow, capabilities=True))

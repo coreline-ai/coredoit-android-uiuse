@@ -8,12 +8,15 @@ import 'panel.dart';
 import 'local_features.dart';
 import 'network_panel.dart';
 
-const _fixture = 'com.coredoit.fixture';
-
 void main() => runApp(CoredoitApp(api: ControlApi()));
 
 class CoredoitApp extends StatelessWidget {
-  const CoredoitApp({super.key, required this.api});
+  const CoredoitApp({
+    super.key,
+    required this.api,
+    this.initialAdvanced = false,
+  });
+  final bool initialAdvanced;
   final ControlApi api;
 
   @override
@@ -21,12 +24,13 @@ class CoredoitApp extends StatelessWidget {
     title: 'Coredoit Android Use',
     debugShowCheckedModeBanner: false,
     theme: panelTheme(),
-    home: _Dashboard(api),
+    home: _Dashboard(api, initialAdvanced),
   );
 }
 
 class _Dashboard extends StatefulWidget {
-  const _Dashboard(this.api);
+  const _Dashboard(this.api, this.initialAdvanced);
+  final bool initialAdvanced;
   final ControlApi api;
   @override
   State<_Dashboard> createState() => _DashboardState();
@@ -37,6 +41,73 @@ class _DashboardState extends State<_Dashboard> {
   late final Timer _timer;
   ControlStatus? _state;
   String? _selected;
+  String? _recent;
+  late bool _details = widget.initialAdvanced;
+  bool _browse = false, _image = false;
+  final _additional = <String>{};
+
+  void _clearOptions() {
+    _browse = false;
+    _image = false;
+    _additional.clear();
+    _control = false;
+  }
+
+  Future<void> _recentApp(int version) async {
+    try {
+      final name = await localChannel.invokeMethod<String>('recent');
+      if (!mounted || version != _appsVersion) return;
+      final app = _apps[name];
+      setState(
+        () => _recent = app != null && !app.fixed && !app.protectedApp
+            ? name
+            : null,
+      );
+    } on PlatformException {
+      // An unavailable shortcut never grants access.
+    } on MissingPluginException {
+      // Older shell.
+    }
+  }
+
+  Future<void> _remember(String? name) async {
+    await _act(() async {
+      await localChannel.invokeMethod<void>('remember', {'target': name});
+      if (mounted) setState(() => _recent = name);
+    });
+  }
+
+  Future<void> _guidedStart({bool private = false}) async {
+    final target = _apps[_selected];
+    if (target == null ||
+        target.fixed ||
+        target.protectedApp ||
+        _busy ||
+        !_visible ||
+        _state?.active != false ||
+        _state?.connected != true) {
+      return;
+    }
+    final features = [
+      if (_browse) 'BROWSE',
+      if (_image) 'IMAGE',
+      if (_additional.isNotEmpty) 'SWITCH',
+    ];
+    if (features.isEmpty && !private) return _start();
+    await _act(() async {
+      await localChannel.invokeMethod<void>('start', {
+        'target': target.packageName,
+        'features': features,
+        'apps': _additional.toList(),
+        'private': private,
+        'control': false,
+      });
+      _features = features;
+      _selected = null;
+      _clearOptions();
+    });
+  }
+
   List<String> _features = [];
   Map<String, AppEntry> _apps = {};
   bool _appsFailed = false;
@@ -101,7 +172,7 @@ class _DashboardState extends State<_Dashboard> {
       setState(() {
         if (!status.active) _features = [];
         if (_state?.active == true && !status.active) {
-          _control = false;
+          _clearOptions();
           _selected = null;
         }
         if (!reveal || !status.active || !status.connected) status.token = null;
@@ -131,12 +202,17 @@ class _DashboardState extends State<_Dashboard> {
       setState(() {
         _apps = {for (final app in apps) app.packageName: app};
         _appsFailed = false;
+        _additional.removeWhere((name) {
+          final item = _apps[name];
+          return item == null || item.fixed || item.protectedApp;
+        });
         final selected = _apps[_selected];
         if (selected == null || selected.fixed || selected.protectedApp) {
           _selected = null;
-          _control = false;
+          _clearOptions();
         }
       });
+      unawaited(_recentApp(version));
     } on PlatformException {
       if (!mounted || version != _appsVersion) return;
       setState(() {
@@ -161,7 +237,7 @@ class _DashboardState extends State<_Dashboard> {
     );
     if (!mounted) return;
     setState(() {
-      _control = false;
+      _clearOptions();
       if (result != null) _selected = result;
     });
     await _loadApps();
@@ -243,7 +319,7 @@ class _DashboardState extends State<_Dashboard> {
     final app = _apps[_selected];
     if (app == null || app.fixed || app.protectedApp || _busy) return;
     final control = _control;
-    if (control && app.packageName != _fixture) {
+    if (control) {
       final accepted = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -291,8 +367,13 @@ class _DashboardState extends State<_Dashboard> {
     });
     try {
       await action();
-    } on PlatformException {
-      _error = '요청에 실패했습니다. 서비스 연결과 대상 앱 설치 여부를 확인하세요.';
+    } on PlatformException catch (error) {
+      _error = switch (error.code) {
+        'cancelled' => '화면 공유를 시작하지 않았습니다. 이미지 없이 사용하려면 화면 이미지 공유를 끄세요.',
+        'capture_failed' => '화면 공유를 사용할 수 없어 연결을 중지했습니다.',
+        'private_failed' => '사설망을 시작할 수 없어 세션을 종료했습니다. 기기 등록과 네트워크를 확인하세요.',
+        _ => '요청에 실패했습니다. 서비스 연결과 대상 앱 설치 여부를 확인하세요.',
+      };
     } finally {
       if (mounted) await _refresh();
       if (mounted) setState(() => _busy = false);
@@ -343,7 +424,7 @@ class _DashboardState extends State<_Dashboard> {
                   const SizedBox(height: 12),
                   Text(
                     group
-                        ? 'Files · 캘린더 · 계산기 · 시계 전환 허용. 대기 시작부터 최대 10분이며 화면을 끄면 종료됩니다.'
+                        ? '승인한 앱 사이의 전환 허용. 대기 시작부터 최대 10분이며 화면을 끄면 종료됩니다.'
                         : '대기 시작부터 최대 30분 · 번호 승인마다 최대 10분. 화면을 끄면 대기와 권한이 모두 종료됩니다.',
                     style: label(14),
                   ),
@@ -406,11 +487,198 @@ class _DashboardState extends State<_Dashboard> {
         ? '실행 중'
         : '중지됨';
     const address = 'http://127.0.0.1:8787/mcp';
-    final package = active ? _state?.target : (_selected ?? _fixture);
+    final package = active ? _state?.target : _selected;
     final app = _apps[package];
     final selectable = app != null && !app.protectedApp && !app.fixed;
     final canStart = enabled && connected && selectable && _selected != null;
     final statusColor = active ? mint : muted;
+    final recent = _apps[_recent];
+    final observed =
+        _state?.events?.any((line) => line.contains('android_screen 성공')) ==
+        true;
+    final simple = Panel(
+      active
+          ? (observed
+                ? '화면 조회 성공'
+                : _state?.clientName == null
+                ? '기기 준비됨'
+                : 'AI 연결됨')
+          : !connected
+          ? '처음 시작하기'
+          : app == null
+          ? '어떤 앱을 맡길까요?'
+          : '허용할 작업 선택',
+      active ? Icons.verified_outlined : Icons.touch_app_outlined,
+      children: [
+        if (!active && !connected) ...[
+          const Text(
+            '한 번만 설정하세요. 아래에서 Coredoit Android Use를 켠 뒤 돌아오면 다음 단계가 표시됩니다.',
+          ),
+        ] else if (!active) ...[
+          if (app == null &&
+              recent != null &&
+              !recent.protectedApp &&
+              !recent.fixed) ...[
+            Choice(
+              '최근 앱 · ${recent.label}',
+              Icons.history,
+              onPressed: !enabled
+                  ? null
+                  : () {
+                      setState(() {
+                        _clearOptions();
+                        _selected = recent.packageName;
+                      });
+                    },
+            ),
+            TextButton(
+              onPressed: !enabled ? null : () => _remember(null),
+              child: const Text('최근 앱 지우기'),
+            ),
+          ],
+          if (_appsFailed) const Text('앱 목록을 다시 불러오세요.'),
+          Choice(
+            _appsFailed
+                ? '다시 불러오기'
+                : app == null
+                ? '앱 선택 및 보호'
+                : '앱 변경',
+            Icons.apps_rounded,
+            highlight: app == null,
+            onPressed: !enabled
+                ? null
+                : _appsFailed
+                ? _loadApps
+                : _pickApp,
+          ),
+          if (app != null) ...[
+            const SizedBox(height: 12),
+            Text(app.label, style: label(19)),
+            Text(app.packageName, style: label(13, color: muted)),
+            const Text('기본은 읽기 전용입니다. 선택한 앱의 글자와 버튼 정보에 개인정보가 포함될 수 있습니다.'),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('탐색과 동작 요청'),
+              subtitle: const Text(
+                '스크롤은 바로 실행합니다. 클릭·입력·앱 실행은 내용을 보고 한 번씩 허용합니다.',
+              ),
+              value: _browse,
+              onChanged: !enabled
+                  ? null
+                  : (v) => setState(() {
+                      _browse = v;
+                      if (!v) _additional.clear();
+                    }),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('화면 이미지 공유'),
+              subtitle: const Text(
+                '요청마다 전송할 사진을 먼저 확인합니다. Android 10~13은 시작 시 화면 공유 동의도 필요합니다.',
+              ),
+              value: _image,
+              onChanged: !enabled ? null : (v) => setState(() => _image = v),
+            ),
+            if (_browse)
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: Text('전환할 앱 추가 (${_additional.length}/3)'),
+                subtitle: const Text(
+                  '기기·사설망 전용입니다. 선택한 앱 간 전환은 추가 확인 없이 실행합니다.',
+                ),
+                children: [
+                  for (final candidate in _apps.values)
+                    if (!candidate.protectedApp &&
+                        !candidate.fixed &&
+                        candidate.packageName != package)
+                      CheckboxListTile(
+                        title: Text(candidate.label),
+                        subtitle: Text(candidate.packageName),
+                        value: _additional.contains(candidate.packageName),
+                        onChanged:
+                            !enabled ||
+                                _additional.length == 3 &&
+                                    !_additional.contains(candidate.packageName)
+                            ? null
+                            : (v) => setState(() {
+                                if (v == true) {
+                                  _additional.add(candidate.packageName);
+                                } else {
+                                  _additional.remove(candidate.packageName);
+                                }
+                              }),
+                      ),
+                ],
+              ),
+            for (final name in _additional) Text('전환 허용: $name'),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('다음에 이 앱을 바로 선택'),
+              subtitle: const Text('앱만 기억하며 권한은 저장하지 않습니다.'),
+              value: _recent == package,
+              onChanged: !enabled ? null : (v) => _remember(v ? package : null),
+            ),
+            Choice(
+              _browse ? '탐색 허용하고 시작' : '읽기 전용으로 시작',
+              Icons.play_arrow,
+              highlight: true,
+              onPressed: canStart ? _guidedStart : null,
+            ),
+            if (network == 'idle') ...[
+              const SizedBox(height: 12),
+              const Text(
+                '같은 사설망에서만 연결하려면 아래에서 시작하세요. 인터넷에 공개하지 않습니다. 새 연결은 번호를 확인한 뒤 허용하세요.',
+              ),
+              Choice(
+                '이 설정으로 사설망 시작',
+                Icons.wifi,
+                onPressed: canStart ? () => _guidedStart(private: true) : null,
+              ),
+            ],
+            if (network == 'idle' && !_browse && !_image)
+              Choice(
+                '무선 연결 대기 · 30분',
+                Icons.wifi,
+                onPressed: canStart ? _waitPrivate : null,
+              ),
+          ] else
+            const Text(
+              '처음에는 한 앱만 선택해 보세요. 연결 후 AI에게 “지금 화면에 어떤 내용이 보여?”라고 물어보세요.',
+            ),
+        ] else ...[
+          Text(app?.label ?? package ?? '', style: label(18)),
+          Text(
+            observed
+                ? '이번 세션에서 화면 정보를 전달했습니다. 실제 작업 결과는 AI의 답변을 확인하세요.'
+                : _state!.clientName != null
+                ? '${_state!.clientName}에 화면 확인을 요청하세요.'
+                : '아직 AI 연결이 확인되지 않았습니다. 연결 방법을 선택하고 AI에서 이 기기를 연결한 뒤 대상 앱을 여세요.',
+          ),
+          if (_state!.control) const Text('전체 화면 제어 허용 · 동작이 즉시 실행됩니다.'),
+          if (_features.contains('IMAGE')) const Text('이미지는 전송 전 확인합니다.'),
+          if (_features.contains('BROWSE'))
+            const Text('탐색 모드 · 외부 AI는 동작 요청 허용 후 스크롤할 수 있습니다.'),
+          if (_features.contains('SWITCH'))
+            const Text('선택한 앱 간 전환 허용 · 사설망 또는 기기 전용'),
+          if (package != null)
+            Choice(
+              '선택한 앱 열기',
+              Icons.open_in_new,
+              highlight: true,
+              onPressed: _busy
+                  ? null
+                  : () => _act(
+                      () => localChannel.invokeMethod<void>('openSelected', {
+                        'target': package,
+                      }),
+                    ),
+            ),
+        ],
+        const SizedBox(height: 8),
+        Text('10분이 지나거나 화면을 끄면 종료됩니다.', style: label(13, color: muted)),
+        if (_error != null) Text(_error!, style: label(14, color: rose)),
+      ],
+    );
     final session = Panel(
       '기기 연결 상태',
       Icons.dns_rounded,
@@ -600,7 +868,7 @@ class _DashboardState extends State<_Dashboard> {
             child: const Text('작업 알림 예약·삭제'),
           ),
         ] else if (_features.isNotEmpty) ...[
-          const Text('로컬 고급 세션 · 원격 연결 꺼짐'),
+          Text('선택한 기능: ${_features.join(' · ')}'),
           if (_features.contains('REPEAT'))
             TextButton(
               onPressed: () =>
@@ -698,14 +966,37 @@ class _DashboardState extends State<_Dashboard> {
                           ],
                         ),
                         SizedBox(height: gap),
-                        session,
+                        if (_state == null || _details) session else simple,
                         if (_state != null) ...[
+                          if (!_details && !connected) permission,
+                          if (!active || _state!.pendingId == null)
+                            TextButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => setState(() {
+                                      _details = !_details;
+                                      _clearOptions();
+                                      _state?.token = null;
+                                    }),
+                              child: Text(_details ? '간편 화면' : '고급 설정'),
+                            ),
                           if (_state!.networkState != null &&
-                              _features.isEmpty) ...[
+                              (_details ||
+                                  active ||
+                                  _state!.networkState != 'idle' &&
+                                      connected) &&
+                              _features.every(
+                                (f) => const {
+                                  'BROWSE',
+                                  'IMAGE',
+                                  'SWITCH',
+                                }.contains(f),
+                              )) ...[
                             SizedBox(height: gap),
                             NetworkPanel(
                               key: ValueKey(active),
                               api: widget.api,
+                              features: _features,
                               status: _state!,
                               disabled: _busy || !_visible,
                               refresh: () => _refresh(),
@@ -716,41 +1007,44 @@ class _DashboardState extends State<_Dashboard> {
                             ),
                           ],
                           SizedBox(height: gap),
-                          if (wide)
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(child: permission),
-                                SizedBox(width: gap),
-                                Expanded(child: target),
-                              ],
-                            )
-                          else ...[
-                            permission,
+                          if (_details) ...[
+                            if (wide)
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(child: permission),
+                                  SizedBox(width: gap),
+                                  Expanded(child: target),
+                                ],
+                              )
+                            else ...[
+                              permission,
+                              SizedBox(height: gap),
+                              target,
+                            ],
                             SizedBox(height: gap),
-                            target,
+                            _RecentActivity(_state!.events ?? const []),
                           ],
-                          SizedBox(height: gap),
-                          _RecentActivity(_state!.events ?? const []),
                         ],
                         const SizedBox(height: 16),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Icon(
-                              Icons.info_outline_rounded,
-                              size: 17,
-                              color: muted,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                '시작한 뒤 선택한 앱을 여세요. 토큰은 신뢰하는 클라이언트에만 입력하고, 언제든 이 화면에서 세션을 중지할 수 있습니다.',
-                                style: label(13, color: muted),
+                        if (_details)
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Icon(
+                                Icons.info_outline_rounded,
+                                size: 17,
+                                color: muted,
                               ),
-                            ),
-                          ],
-                        ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '시작한 뒤 선택한 앱을 여세요. 토큰은 신뢰하는 클라이언트에만 입력하고, 언제든 이 화면에서 세션을 중지할 수 있습니다.',
+                                  style: label(13, color: muted),
+                                ),
+                              ),
+                            ],
+                          ),
                       ],
                     ),
                   ),

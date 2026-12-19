@@ -30,7 +30,7 @@ internal class Tailnet(private val binary: File, private val directory: File) {
             field = value
             // Only locally defined state names. Never log URL, protocol line or credentials.
             if (com.coredoit.coredoit_android_use.BuildConfig.DEBUG &&
-                com.coredoit.coredoit_android_use.BuildConfig.P11_FIXTURE_PRIVATE) {
+                com.coredoit.coredoit_android_use.Lab.restricted) {
                 android.util.Log.i("CoredoitNet", value.state)
             }
         }
@@ -118,7 +118,7 @@ internal class Tailnet(private val binary: File, private val directory: File) {
         resetCheck()
         val mode = when {
             !publicMode -> "--connect"
-            BuildConfig.DEBUG && BuildConfig.P11_FIXTURE_PRIVATE -> "--fixture-oauth"
+            BuildConfig.DEBUG && com.coredoit.coredoit_android_use.Lab.restricted -> com.coredoit.coredoit_android_use.Lab.mode
             else -> "--funnel"
         }
         val process = builder(mode).start()

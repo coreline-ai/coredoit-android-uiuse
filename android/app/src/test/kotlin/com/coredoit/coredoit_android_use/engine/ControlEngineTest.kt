@@ -25,9 +25,29 @@ class ControlEngineTest {
             duringWait()
         }
     }
-    private val engine = ControlEngine(port, { readable }, { writable })
+    private val engine = ControlEngine(port, { readable }, { writable }, "com.coredoit.fixture", "Coredoit Fixture")
     private fun command(action: String = "click", value: String = "") =
         Command(action, engine.screen().snapshotId, "1", value)
+
+    @Test fun comparisonUsesOnlyCompleteScreenReadsAndDoesNotRenewConsumedIds() {
+        val first = engine.screen()
+        assertNull(first.treeChanged)
+        engine.consumeForCapture(first.snapshotId)
+        frame = frame.copy(revision = 42)
+        val next = engine.screen()
+        assertEquals(first.snapshotId, next.previousScreenId)
+        assertEquals(false, next.treeChanged)
+        engine.find("other")
+        frame = frame.copy(nodes = listOf(node.copy(text = "updated")))
+        val changed = engine.screen()
+        assertEquals(next.snapshotId, changed.previousScreenId)
+        assertEquals(true, changed.treeChanged)
+        assertEquals("stale_snapshot", engine.execute(Command("click", first.snapshotId, "1", "")).errorCode)
+        frame = frame.copy(truncated = true)
+        assertNull(engine.screen().treeChanged)
+        frame = frame.copy(truncated = false)
+        assertNull(engine.screen().previousScreenId)
+    }
 
     @Test fun onlyFreshReferencesWork() {
         val stale = command()
@@ -35,7 +55,7 @@ class ControlEngineTest {
         assertEquals("stale_snapshot", engine.execute(stale).errorCode)
         assertEquals("sent", engine.execute(fresh).outcome)
         assertEquals("stale_snapshot", engine.execute(fresh).errorCode)
-        val next = ControlEngine(port, { true }, { true })
+        val next = ControlEngine(port, { true }, { true }, "com.coredoit.fixture", "Coredoit Fixture")
         next.screen()
         assertEquals("stale_snapshot", next.execute(command()).errorCode)
         assertEquals(1, submitted)
@@ -59,7 +79,17 @@ class ControlEngineTest {
         assertEquals(0, submitted)
     }
 
+    @Test fun delayedEditorReadbackDoesNotRepeatWrite() {
+        duringWait = { frame = frame.copy(nodes = listOf(node.copy(text = "new"))) }
+        assertEquals("matched", engine.execute(command("type", "new")).display)
+        assertEquals(1, submitted)
+        duringWait = { readable = false }
+        assertEquals("unavailable", engine.execute(command("type", "pending")).display)
+        assertEquals(2, submitted)
+    }
+
     @Test fun editReadbackIsNotPersistenceAndNeverReplays() {
+        duringWait = {}
         assertEquals("matched", engine.execute(command("type", "바다")).display)
         assertEquals("different", engine.execute(command("type", "서울")).display)
         assertEquals("unavailable", engine.execute(command("type", "A".repeat(256))).display)

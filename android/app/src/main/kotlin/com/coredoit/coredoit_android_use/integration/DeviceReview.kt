@@ -32,7 +32,10 @@ internal fun review(title: String, message: String, image: Bitmap?, valid: () ->
             val box = AlertDialog.Builder(service, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle(title).setMessage(message)
                 .setNegativeButton("거절", null)
-                .setPositiveButton("이번 한 번 허용") { _, _ -> allowed.set(true) }
+                .setPositiveButton("이번 한 번 허용") { owner, _ ->
+                    allowed.set((owner as AlertDialog).window?.decorView?.hasWindowFocus() == true &&
+                        !closed.get() && ControlService.instance === service && ControlService.ready())
+                }
                 .setOnDismissListener { done.countDown() }
             if (preview != null) box.setView(ImageView(service).apply {
                 adjustViewBounds = true

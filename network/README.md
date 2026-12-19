@@ -21,7 +21,7 @@ Apple Silicon Mac에서 Go를 전역 설치하지 않고 재현하는 방법은 
 ```
 
 - 산출물은 `build/coredoit-tsnet-android-arm64`이다. 빌드 디렉터리는 버전 관리에서 제외한다.
-- 기준 SHA-256은 `359f92b16b122f1e950dc8d97924493d957763c7a64f9f2df123d7b92e0d7a3c`이다.
+- 기준 SHA-256은 `dc448eea4f1856171ca14bb90e03dfe5343d0a52dccdf1a79821e468189af42c`이다.
 - Android arm64 환경에서 바이너리에 `--self-test`만 전달하면 다음 한 줄을 출력하고 종료한다. 소켓, 인증, 상태 디렉터리, MCP 토큰이 필요 없다.
 
 ```text
@@ -30,7 +30,7 @@ offline os=android arch=arm64 go=go1.27.5 tailscale.com=v1.106.7
 
 ## Android APK 내부에서 오프라인 검증
 
-P11은 `-PcoredoitP11=true -PcoredoitNetworkProbe=true -Ptarget-platform=android-arm64`를 함께 적용한다. 출력은 `build/p11-network/app/outputs/apk/debug/app-debug.apk`이며 기존 `build/p11/` USB 복귀본을 덮어쓰지 않는다. 동일 패키지라 동시 설치되지 않으며 네트워크 APK는 USB 승인 공급자를 끈다.
+일반 네트워크판은 기기와 무관하게 [표준 빌드 방법](../docs/engine-release.md)을 따른다. 과거 P11 전용 실험을 재현하는 디버그 빌드에만 `-PcoredoitP11=true -PcoredoitNetworkProbe=true -Ptarget-platform=android-arm64`를 함께 적용한다. 출력은 `build/p11-network/app/outputs/apk/debug/app-debug.apk`이며 기존 `build/p11/` USB 복귀본을 덮어쓰지 않는다. 동일 패키지라 동시 설치되지 않으며 네트워크 APK는 USB 승인 공급자를 끈다.
 
 Go 빌드 후 프로젝트 루트에서 아래 명령을 실행한다. `-PcoredoitNetworkProbe=true`를 명시해야 전용 빌드가 된다. Gradle이 SHA-256을 확인한 후 생성 디렉터리의 `arm64-v8a/libcoredoit_tsnet.so`로 복사한다. 해당 파일은 JNI를 호출하는 공유 라이브러리가 아니라 Android 설치 시 실행 가능한 위치에 추출되는 Go 프로그램이다.
 
@@ -67,7 +67,7 @@ adb -s "$SERIAL" shell am instrument -w \
 
 공개 모드는 기본으로 꺼져 있다. 사용자가 공개를 명시적으로 선택해 `--funnel DIR`로 실행하면 `FunnelOnly` 리스너를 사용한다. 인증서 발급과 인터넷 공개가 발생할 수 있다. 인증서가 유효해도 서비스 외부 노출에 앞서 권한 검사와 철회 절차를 따로 확인해야 한다.
 
-P11 네트워크 디버그 빌드의 Fixture 읽기 전용 공개는 `--fixture-oauth DIR`를 사용한다. 같은 Tailnet의 브라우저가 동일 호스트를 사설 주소로 해석해도 OAuth 페이지를 열 수 있도록 두 경로에 같은 공개 핸들러를 적용한다. 사설 제어용 페어링 경로는 어느 쪽에도 제공하지 않는다.
+P11 네트워크 디버그 빌드의 Fixture 읽기 전용 공개는 `--dual-oauth DIR`를 사용한다. 같은 Tailnet의 브라우저가 동일 호스트를 사설 주소로 해석해도 OAuth 페이지를 열 수 있도록 두 경로에 같은 공개 핸들러를 적용한다. 사설 제어용 페어링 경로는 어느 쪽에도 제공하지 않는다.
 
 - `POST /mcp`에는 `Bearer cau_` 형식의 OAuth 토큰이 필요하다. Android가 발급한 내부 제어 세션 토큰은 공개 경로로 허용하지 않는다. 인증이 필요하면 HTTP 401과 보호 리소스 메타데이터 경로를 돌려준다.
 - 검색 경로는 `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`로 제한한다.

@@ -8,15 +8,16 @@ Future<Map<String, Object>?> localOptions(
   BuildContext context,
   AppEntry target,
   bool control,
-  Iterable<AppEntry> apps,
-) {
+  Iterable<AppEntry> apps, {
+  bool lab = const bool.fromEnvironment('DEVICE_LAB'),
+}) {
   final selected = <String>{};
   final extra = <String>{};
   final choices = {
     'IMAGE': '화면 이미지 전송 · 매회 확인',
     'OCR': '한글·영문 OCR · 전송 전 확인',
     if (control) 'REPEAT': '기기에서 스크롤 반복 실행',
-    if (control) 'AI': '기기 AI 제안 · 실행 전 확인',
+    if (control && lab) 'AI': '기기 AI 제안 · 실행 전 확인',
   };
   return showDialog<Map<String, Object>>(
     context: context,
@@ -33,12 +34,12 @@ Future<Map<String, Object>?> localOptions(
                 children: [
                   Text('${target.label}\n${target.packageName}'),
                   const Text(
-                    'USB·기기 내부 전용입니다. 캡처와 OCR은 Android 14 이상에서 사용하세요.',
+                    '이미지는 전송마다 확인합니다. Android 10~13은 시스템 화면 공유 동의가 필요합니다. OCR과 기기 작업은 로컬 전용입니다.',
                   ),
                   Text(
                     control
                         ? '토큰을 가진 클라이언트가 선택한 모든 앱을 읽고 메시지 전송 등 실제 동작을 실행할 수 있습니다.'
-                        : '앱 전환·반복·AI 제안은 화면 제어 허용이 필요합니다.',
+                        : '앱 전환·반복에는 화면 제어 허용이 필요합니다.',
                   ),
                   for (final item in choices.entries)
                     CheckboxListTile(

@@ -17,6 +17,7 @@ class LocalFeatures(
     initial: String,
     private val live: () -> Boolean,
     private val permitted: (AppCatalog.Target) -> Boolean,
+    private val audience: () -> Any? = { grant },
     private val bind: (AppCatalog.Target) -> ControlEngine,
     private val revoke: () -> Unit,
 ) {
@@ -26,6 +27,31 @@ class LocalFeatures(
         private set
     @Volatile var engine = bind(targets.getValue(initial))
         private set
+
+    fun pinned(name: String) = targets[name]
+    val packages get() = targets.keys
+    private val delivery = com.coredoit.coredoit_android_use.capture.PreviewDelivery(SystemClock::elapsedRealtime)
+    fun discardImage() = delivery.clear()
+    fun networkEligible(public: Boolean) = grant.features.all {
+        it == Feature.IMAGE || it == Feature.BROWSE || (!public && it == Feature.SWITCH)
+    }
+
+    fun image(id: String): ByteArray? {
+        val pkg = active
+        val recipient = audience() ?: throw Refused("cancelled")
+        fun ok() = active == pkg && audience() == recipient && valid(Feature.IMAGE, pkg)
+        if (!ok()) throw Refused("cancelled")
+        val data = delivery.request(id, recipient) { pending ->
+            serial {
+                capture(id, Feature.IMAGE, { pending() && ok() }) { frame, _ -> WindowCapture.jpeg(frame) }
+            }
+        }
+        if (!ok()) {
+            data?.fill(0)
+            throw Refused("cancelled")
+        }
+        return data
+    }
 
     fun alternatives() = targets.values.filter { it.name != active && permitted(it) }
 
@@ -46,6 +72,7 @@ class LocalFeatures(
 
     fun switchTo(pkg: String) {
         if (!valid(Feature.SWITCH, pkg) || active == pkg) throw Refused("blocked_app")
+        discardImage()
         val next = targets.getValue(pkg)
         val ok = { valid(Feature.SWITCH, pkg) }
         try {
@@ -63,9 +90,9 @@ class LocalFeatures(
         }
     }
 
-    fun <T> capture(id: String, feature: Feature, output: (Frame, List<Line>) -> T): T {
+    fun <T> capture(id: String, feature: Feature, permittedNow: () -> Boolean = { true }, output: (Frame, List<Line>) -> T): T {
         val pkg = active
-        val ok = { valid(feature, pkg) && active == pkg }
+        val ok = { permittedNow() && valid(feature, pkg) && active == pkg }
         if (!ok()) throw Refused("cancelled")
         val snapshot = engine.consumeForCapture(id)
         val service = ControlService.instance ?: throw Refused("not_ready")
@@ -73,7 +100,7 @@ class LocalFeatures(
         try {
             val lines = if (feature == Feature.OCR) OcrEngine.recognize(frame, ok) else emptyList()
             val kind = if (feature == Feature.OCR) "인식한 문자" else "화면 이미지"
-            review("$kind 전송", "$pkg\n로컬 MCP 클라이언트에 전송합니다. 민감한 정보가 보이면 거절하세요.",
+            review("$kind 전송", "$pkg\n승인된 MCP 클라이언트(원격 포함)에 이 화면 한 장을 전송합니다. 민감한 정보가 보이면 거절하세요.",
                 frame.bitmap, ok)
             if (!ok() || service.rootInActiveWindow?.packageName?.toString() != pkg)
                 throw Refused("cancelled")
@@ -117,7 +144,7 @@ class LocalFeatures(
                         val frame = WindowCapture.capture(checkNotNull(ControlService.instance), snapshot, ok)
                         try { OcrEngine.recognize(frame, ok) } finally { frame.bitmap.recycle() }
                     } else emptyList()
-                    val proposal = com.coredoit.coredoit_android_use.localai.LocalModel.propose(
+                    val proposal = com.coredoit.coredoit_android_use.Lab.proposal(
                         context, goal, snapshot, lines, ok)
                     if (proposal.action == "stop") return@serial
                     val node = snapshot.screen.nodes.single { it.id == proposal.nodeId }

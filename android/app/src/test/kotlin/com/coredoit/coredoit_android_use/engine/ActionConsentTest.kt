@@ -1,4 +1,5 @@
 package com.coredoit.coredoit_android_use.engine
+import com.coredoit.coredoit_android_use.restrictSearch
 
 import com.coredoit.coredoit_android_use.engine.contract.*
 import org.junit.Assert.*
@@ -20,13 +21,13 @@ class ActionConsentTest {
             return Outcome("sent")
         }
     }
-    private val engine = ControlEngine(port, { true }, { false }, consent = gate)
+    private val engine = ControlEngine(port, { true }, { false }, "com.coredoit.fixture", "Coredoit Fixture", consent = gate)
     private fun request(action: String = "click", value: String = "") =
         engine.execute(Command(action, engine.screen().snapshotId, "a", value))
     private fun approve() = gate.decide(gate.pending()!!.id, true)!!
 
     @Test fun fixtureSearchCannotProposeOutsideTheSelectedResources() {
-        val gate = ActionConsent({ now }, fixtureSearchOnly = true) { token }
+        val gate = ActionConsent({ now }, restrict = ::restrictSearch) { token }
         gate.enable(true)
         val pkg = "com.coredoit.fixture"
         val node = screen.nodes.single().copy(resource = "$pkg:id/search_query")
@@ -49,6 +50,49 @@ class ActionConsentTest {
         now += 60_000
         assertNull(gate.pending())
         assertEquals("expired", gate.status())
+    }
+
+    @Test fun scopedNavigationNeverAutoApprovesWritingOrUsesAStaleScreen() {
+        screen = screen.copy(packageName = "org.example.notes")
+        val browse = ControlEngine(port, { true }, { false }, screen.packageName, consent = gate, browse = true)
+        fun run(name: String, value: String = "") =
+            browse.execute(Command(name, browse.screen().snapshotId, "a", value))
+        assertEquals("read_only", run("scroll", "forward").errorCode)
+        gate.enable(true)
+        assertEquals("sent", run("scroll", "forward").outcome)
+        val prior = gate.scrollLease()!!
+        val stale = browse.screen().snapshotId
+        screen = screen.copy(revision = 3)
+        assertEquals("stale_snapshot", browse.execute(Command("scroll", stale, "a", "forward")).errorCode)
+        assertEquals("pending_approval", run("type", "hello").outcome)
+        assertTrue(browse.canBrowse())
+        assertEquals("busy", run("scroll", "forward").errorCode)
+        gate.decide(gate.pending()!!.id, false)
+        assertEquals("pending_approval", run("click").outcome)
+        gate.enable(false)
+        gate.enable(true)
+        assertFalse(prior())
+        assertEquals(1, calls)
+        screen = screen.copy(truncated = true)
+        assertEquals("unsafe_preview", run("scroll", "forward").errorCode)
+        token = null
+        assertEquals("read_only", run("scroll", "backward").errorCode)
+    }
+
+    @Test fun statusIsStableWhileDispatchIsBlockedAndExpiredApprovalReleasesIt() {
+        val browse = ControlEngine(port, { true }, { false }, screen.packageName, consent = gate, browse = true)
+        gate.enable(true)
+        assertEquals("pending_approval", request().outcome)
+        val item = approve()
+        assertTrue(browse.canBrowse())
+        assertNull(gate.scrollLease())
+        now += 10_000
+        assertEquals("expired", browse.actionStatus())
+        assertNotNull(gate.scrollLease())
+        assertEquals("cancelled", browse.deliver(item).errorCode)
+        token = null
+        assertFalse(browse.canBrowse())
+        assertEquals(0, calls)
     }
 
     @Test fun oneApprovalOneDelivery() {
@@ -99,7 +143,7 @@ class ActionConsentTest {
 
     @Test fun scrollThenLaunchOnlySelectedPackage() {
         val target = "com.coredoit.fixture"
-        val app = ControlEngine(port, { true }, { false }, consent = gate, approvedLaunch = { allowed ->
+        val app = ControlEngine(port, { true }, { false }, "com.coredoit.fixture", "Coredoit Fixture", consent = gate, approvedLaunch = { allowed ->
             check(allowed())
             calls++
             Outcome("sent")

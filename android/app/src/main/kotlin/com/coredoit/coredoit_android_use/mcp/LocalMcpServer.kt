@@ -31,6 +31,9 @@ class LocalMcpServer(
     private val inventory: () -> List<com.coredoit.coredoit_android_use.bridge.AppEntry> = { emptyList() },
     private val local: LocalFeatures? = null,
     private val oauth: () -> com.coredoit.coredoit_android_use.oauth.OAuthService? = { null },
+    private val image: ((String) -> ByteArray?)? = local?.takeIf {
+        it.has(com.coredoit.coredoit_android_use.advanced.Feature.IMAGE)
+    }?.let { it::image },
     private val sessionFeatures: (() -> LocalFeatures)? = null,
     private val sessionEngine: (() -> ControlEngine)? = null,
 ) {
@@ -134,7 +137,7 @@ class LocalMcpServer(
             ),
         )
         val scoped = sessionFeatures?.invoke() ?: local
-        server.registerScreenTools(scoped?.engine ?: sessionEngine?.invoke() ?: checkNotNull(engine), log, inventory, scoped)
+        server.registerScreenTools(scoped?.engine ?: sessionEngine?.invoke() ?: checkNotNull(engine), log, inventory, scoped, image)
         return server
     }
 }

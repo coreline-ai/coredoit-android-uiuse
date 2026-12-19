@@ -6,7 +6,7 @@ import java.util.Base64
 
 /** Process-local grant. Supply a monotonic clock in milliseconds including sleep. */
 class SessionManager(
-    private val permitted: (String) -> Boolean = { it == "com.coredoit.fixture" },
+    private val permitted: (String) -> Boolean,
     private val clock: () -> Long,
 ) {
     private class Grant(val target: String, val token: String, val control: Boolean, val started: Long)
