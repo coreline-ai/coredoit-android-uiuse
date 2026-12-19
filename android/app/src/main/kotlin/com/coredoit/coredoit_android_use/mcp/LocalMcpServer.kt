@@ -24,21 +24,27 @@ import io.modelcontextprotocol.kotlin.sdk.types.McpJson
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 
 class LocalMcpServer(
-    private val engine: ControlEngine,
+    private val engine: ControlEngine?,
     private val log: ActivityLog = ActivityLog(),
     private val proof: BridgeProof? = null,
     private val pair: (String) -> String? = { null },
     private val inventory: () -> List<com.coredoit.coredoit_android_use.bridge.AppEntry> = { emptyList() },
     private val local: LocalFeatures? = null,
     private val oauth: () -> com.coredoit.coredoit_android_use.oauth.OAuthService? = { null },
+    private val sessionFeatures: (() -> LocalFeatures)? = null,
+    private val sessionEngine: (() -> ControlEngine)? = null,
 ) {
+    init { require((engine == null) == (sessionEngine != null)) }
     @Volatile private var shutdown: (() -> Unit)? = null
     val running: Boolean get() = shutdown != null
 
+    fun start(authorize: (String?) -> Boolean) = startOn(8787, authorize)
+
     @Synchronized
-    fun start(authorize: (String?) -> Boolean) {
+    internal fun startOn(port: Int, authorize: (String?) -> Boolean) {
+        require(port in 1..65535)
         check(!running) { "Stop the previous session first" }
-        val engine = embeddedServer(CIO, host = "127.0.0.1", port = 8787) {
+        val engine = embeddedServer(CIO, host = "127.0.0.1", port = port) {
             intercept(ApplicationCallPipeline.Setup) {
                 val request = call.request
                 if (request.local.uri == "/internal/pair") {
@@ -46,7 +52,7 @@ class LocalMcpServer(
                     val value = headers.getAll("X-Coredoit-Proof")?.singleOrNull()
                     val number = if (request.httpMethod.value == "POST" && value != null &&
                         headers[HttpHeaders.Origin] == null && headers[HttpHeaders.Authorization] == null &&
-                        headers.getAll(HttpHeaders.Host) == listOf("127.0.0.1:8787"))
+                        headers.getAll(HttpHeaders.Host) == listOf("127.0.0.1:$port"))
                         proof?.pairing(value) else null
                     val grant = number?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { pair(it) } }
                     call.response.headers.append(HttpHeaders.CacheControl, "no-store")
@@ -60,7 +66,7 @@ class LocalMcpServer(
                     val headers = request.headers
                     val valid = request.httpMethod.value == "GET" &&
                         request.local.version == "HTTP/1.1" &&
-                        headers.getAll(HttpHeaders.Host) == listOf("127.0.0.1:8787") &&
+                        headers.getAll(HttpHeaders.Host) == listOf("127.0.0.1:$port") &&
                         headers[HttpHeaders.Origin] == null &&
                         headers[HttpHeaders.Authorization] == null &&
                         headers[HttpHeaders.TransferEncoding] == null &&
@@ -97,8 +103,8 @@ class LocalMcpServer(
             mcpStreamableHttp(
                 path = "/mcp",
                 enableDnsRebindingProtection = true,
-                allowedHosts = listOf("127.0.0.1:8787", "localhost:8787"),
-                allowedOrigins = listOf("http://127.0.0.1:8787", "http://localhost:8787"),
+                allowedHosts = listOf("127.0.0.1:$port", "localhost:$port"),
+                allowedOrigins = listOf("http://127.0.0.1:$port", "http://localhost:$port"),
             ) { newSession() }
         }
 
@@ -127,7 +133,8 @@ class LocalMcpServer(
                 ),
             ),
         )
-        server.registerScreenTools(engine, log, inventory, local)
+        val scoped = sessionFeatures?.invoke() ?: local
+        server.registerScreenTools(scoped?.engine ?: sessionEngine?.invoke() ?: checkNotNull(engine), log, inventory, scoped)
         return server
     }
 }

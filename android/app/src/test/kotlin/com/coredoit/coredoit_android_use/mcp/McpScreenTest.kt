@@ -8,6 +8,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class McpScreenTest {
+    private val testPort = testPort()
     private val grants = SessionManager { 0L }
     @Test fun loopbackToolContract() {
         val seen = mutableListOf<Command>()
@@ -22,7 +23,7 @@ class McpScreenTest {
             override fun awaitChange(revision: Long, timeoutMs: Long) = Unit
         }
         var readOnly = true
-        val client = LoopbackClient { grants.token }
+        val client = LoopbackClient(testPort) { grants.token }
         val commands = object : AppCommands {
             override fun open() = Outcome("sent")
             override fun back() = Outcome("sent")
@@ -33,7 +34,7 @@ class McpScreenTest {
         val server = LocalMcpServer(ControlEngine(port, { grants.active },
             { grants.control && !readOnly }, commands = commands), log, inventory = { inventory.take("owner") })
         grants.start("com.coredoit.fixture",true)
-        server.start(grants::authorize)
+        server.startOn(testPort, grants::authorize)
         try {
             client.rpc("initialize", """{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}""")
             client.rpc("notifications/initialized", "{}", 202)
@@ -67,7 +68,10 @@ class McpScreenTest {
             readOnly = false
             assertEquals(JsonPrimitive("sent"),client.call("click",args(screen))["outcome"])
             assertEquals(JsonPrimitive("stale_snapshot"),client.call("click",args(screen))["errorCode"])
-            client.call("type",args(client.call("screen"),""","text":"바다""""))
+            val typed = client.call("type",args(client.call("screen"),""","text":"바다""""))
+            assertEquals(JsonPrimitive("matched"), typed["display"])
+            assertEquals(JsonPrimitive("unverified"), typed["persistence"])
+            assertTrue(log.recent().first().endsWith("저장 미확인"))
             client.call("scroll",args(client.call("screen"),""","direction":"forward""""))
             client.call("long_click",args(client.call("screen")))
             val fresh = client.call("screen")

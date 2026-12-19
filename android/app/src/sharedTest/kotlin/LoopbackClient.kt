@@ -5,17 +5,17 @@ import org.junit.Assert.assertEquals
 import java.net.HttpURLConnection
 import java.net.URL
 
-class LoopbackClient(private val token: () -> String?) {
+class LoopbackClient(private val port: Int = 8787, private val token: () -> String?) {
     private var sessionId: String? = null
     private var id = 0
 
     fun rpc(method: String, params: String, status: Int = 200): JsonObject {
-        val http = URL("http://127.0.0.1:8787/mcp").openConnection() as HttpURLConnection
+        val http = URL("http://127.0.0.1:$port/mcp").openConnection() as HttpURLConnection
         try {
             http.readTimeout = 3000
             http.connectTimeout = 3000
             http.doOutput = true
-            http.setRequestProperty("Origin", "http://127.0.0.1:8787")
+            http.setRequestProperty("Origin", "http://127.0.0.1:$port")
             http.setRequestProperty("Authorization", "Bearer ${token()}")
             http.setRequestProperty("Content-Type", "application/json")
             http.setRequestProperty("Accept", "application/json, text/event-stream")

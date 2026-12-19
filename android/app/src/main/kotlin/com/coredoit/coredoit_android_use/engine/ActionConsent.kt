@@ -3,7 +3,10 @@ package com.coredoit.coredoit_android_use.engine
 import com.coredoit.coredoit_android_use.engine.contract.*
 import java.util.UUID
 
-class ActionConsent(private val clock: () -> Long, private val owner: () -> String?) {
+class ActionConsent(private val clock: () -> Long,
+                    private val fixtureSearchOnly: Boolean = false,
+                    private val onRequest: (Request) -> Unit = {},
+                    private val owner: () -> String?) {
     class Request(val id: String, val summary: String, val command: Command,
                   val fingerprint: ByteArray, val deadline: Long)
     private var grant: String? = null
@@ -41,6 +44,7 @@ class ActionConsent(private val clock: () -> Long, private val owner: () -> Stri
     @Synchronized fun propose(cmd: Command, node: Node, target: String, fingerprint: ByteArray) {
         if (!enabled()) throw Refused("read_only")
         if (pending() != null || (approved != null && clock() < until)) throw Refused("busy")
+        if (fixtureSearchOnly && !searchAllowed(cmd, node, target)) throw Refused("outside_fixture_search")
         val label = node.text.ifBlank { node.description }.ifBlank { node.resource }
             .ifBlank { if (cmd.action == "scroll") "스크롤 영역" else "" }
         val unsafe = Regex("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]")
@@ -56,9 +60,23 @@ class ActionConsent(private val clock: () -> Long, private val owner: () -> Stri
         result = "pending_approval"
         request = Request(UUID.randomUUID().toString(), "$target\n대상 「$label」 " + node.bounds + "\n$action",
             cmd, fingerprint, clock() + 60_000)
+        onRequest(checkNotNull(request))
+    }
+
+    // Never use visible text alone to identify a field or result.
+    private fun searchAllowed(cmd: Command, node: Node, target: String): Boolean {
+        if (target != "com.coredoit.fixture" || node.id != cmd.nodeId) return false
+        return when (node.resource) {
+            "$target:id/search_query" -> cmd.action == "click" ||
+                (cmd.action == "type" && cmd.value.matches(Regex("[가-힣A-Za-z0-9 ·-]{1,40}")))
+            "$target:id/busan_row" -> cmd.action == "click" && node.text == "바다 연구소 · 부산"
+            "$target:id/reset_search" -> cmd.action == "click" && node.text == "다시 검색"
+            else -> false
+        }
     }
 
     @Synchronized fun proposeLaunch(target: String) {
+        if (fixtureSearchOnly) throw Refused("read_only")
         if (!enabled()) throw Refused("read_only")
         if (pending() != null || (approved != null && clock() < until)) throw Refused("busy")
         request = Request(UUID.randomUUID().toString(), "앱 실행\n$target",

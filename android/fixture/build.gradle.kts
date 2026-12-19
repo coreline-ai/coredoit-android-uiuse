@@ -7,7 +7,7 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "com.coredoit.fixture"
-        minSdk = 30
+        minSdk = if (providers.gradleProperty("coredoitP11").orNull == "true") 29 else 30
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 36
         versionCode = 1

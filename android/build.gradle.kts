@@ -5,9 +5,15 @@ allprojects {
     }
 }
 
+val p11 = providers.gradleProperty("coredoitP11").orNull == "true"
+val networkProbe = providers.gradleProperty("coredoitNetworkProbe").orNull == "true"
 val newBuildDir: Directory =
     rootProject.layout.buildDirectory
-        .dir("../../build")
+        .dir(when {
+            p11 && networkProbe -> "../../build/p11-network"
+            p11 -> "../../build/p11"
+            else -> "../../build"
+        })
         .get()
 rootProject.layout.buildDirectory.value(newBuildDir)
 

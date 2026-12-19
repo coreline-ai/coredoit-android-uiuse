@@ -14,7 +14,8 @@ val SWIPE_DIRECTIONS = listOf("up", "down", "left", "right")
 data class Command(val action: String, val snapshotId: String, val nodeId: String,
     val value: String = "")
 
-data class Outcome(val outcome: String, val errorCode: String? = null)
+data class Outcome(val outcome: String, val errorCode: String? = null,
+    val inputMethod: String? = null, val display: String? = null)
 
 class Refused(val code: String) : Exception(code)
 

@@ -17,7 +17,7 @@ class AppSwitcher internal constructor(
     private var current = initial
 
     init {
-        require(apps.size in 1..3 && apps.none(String::isBlank) && initial in apps)
+        require(apps.size in 1..4 && apps.none(String::isBlank) && initial in apps)
     }
 
     fun switchTo(

@@ -21,7 +21,7 @@ Apple Silicon Mac에서 Go를 전역 설치하지 않고 재현하는 방법은 
 ```
 
 - 산출물은 `build/coredoit-tsnet-android-arm64`이다. 빌드 디렉터리는 버전 관리에서 제외한다.
-- 기준 SHA-256은 `9450cf3ecb651e884ddd031a59bb3f11ebafcb0107f13bd306b63367028ab7c9`이다.
+- 기준 SHA-256은 `359f92b16b122f1e950dc8d97924493d957763c7a64f9f2df123d7b92e0d7a3c`이다.
 - Android arm64 환경에서 바이너리에 `--self-test`만 전달하면 다음 한 줄을 출력하고 종료한다. 소켓, 인증, 상태 디렉터리, MCP 토큰이 필요 없다.
 
 ```text
@@ -29,6 +29,8 @@ offline os=android arch=arm64 go=go1.27.5 tailscale.com=v1.106.7
 ```
 
 ## Android APK 내부에서 오프라인 검증
+
+P11은 `-PcoredoitP11=true -PcoredoitNetworkProbe=true -Ptarget-platform=android-arm64`를 함께 적용한다. 출력은 `build/p11-network/app/outputs/apk/debug/app-debug.apk`이며 기존 `build/p11/` USB 복귀본을 덮어쓰지 않는다. 동일 패키지라 동시 설치되지 않으며 네트워크 APK는 USB 승인 공급자를 끈다.
 
 Go 빌드 후 프로젝트 루트에서 아래 명령을 실행한다. `-PcoredoitNetworkProbe=true`를 명시해야 전용 빌드가 된다. Gradle이 SHA-256을 확인한 후 생성 디렉터리의 `arm64-v8a/libcoredoit_tsnet.so`로 복사한다. 해당 파일은 JNI를 호출하는 공유 라이브러리가 아니라 Android 설치 시 실행 가능한 위치에 추출되는 Go 프로그램이다.
 
@@ -55,7 +57,7 @@ adb -s "$SERIAL" shell am instrument -w \
 
 - `--bridge-test`는 루프백 서버의 증명을 검증하고 성공 시 `VERIFIED`를 출력한 뒤 종료한다. tsnet에 로그인하거나 별도 리스너를 열지 않는다.
 - `--connect DIR`는 사용자 동의 후에만 실행한다. DIR은 앱 전용 절대 경로로, 새로 생성하거나 기존 디렉터리의 접근 권한을 0700으로 제한한다. 이 디렉터리에 기기 등록 상태가 유지된다. 표준 입력 파이프를 닫으면 프로세스가 종료된다. 세션 해제 시 부모 프로세스가 파이프를 닫고 종료를 확인한다.
-- 새 로그인이 필요하면 `AUTH` 뒤에 검증된 HTTPS 로그인 URL을 전달한다. 허용 호스트는 `login.tailscale.com`과 `controlplane.tailscale.com`이다. 5분 이내에 등록이 끝나야 한다.
+- 새 로그인이 필요하면 `AUTH` 뒤에 검증된 HTTPS 로그인 URL을 전달한다. 허용 호스트는 `login.tailscale.com`과 `controlplane.tailscale.com`이다. 사설 연결은 최초 AUTH부터 최대 5분이며 링크 교체로 연장되지 않는다. 상위 세션 종료가 우선한다. APPROVAL은 관리자 승인 대기, ERROR approval_timeout과 ERROR login_timeout은 각각 승인과 로그인 시간 초과다.
 - `VERIFYING` 단계에서는 지정 호스트의 HTTPS 인증서를 발급 또는 조회한다. 메모리 내부의 TLS 클라이언트와 서버가 실제 키로 핸드셰이크하며 호스트 이름, 유효기간, 시스템 신뢰 체인을 확인한다. 인증서 검증과 리스너 개설이 모두 성공해야 `READY https://<host>.ts.net/mcp`를 전달한다. 외부 클라이언트에서의 라우팅 성공은 별도 확인한다.
 - 실패 시 `ERROR` 뒤에 `args`, `key`, `bridge`, `state`, `login`, `https`, `certificate`, `serve` 중 하나를 출력한다. 상세 서버 오류는 노출하지 않는다.
 
@@ -64,6 +66,8 @@ adb -s "$SERIAL" shell am instrument -w \
 `--connect DIR`는 브라우저 Origin이 없는 Tailnet 내부 `POST /mcp`와 `POST /pair`를 허용한다. 페어링은 요청한 사설망 IP와 일회용 난수에 묶이며, 기기에서 번호를 확인하고 승인해야 한다. 공개 모드에는 이 경로가 없다. 본문 크기는 1~65,536바이트로 제한한다. 공개 Funnel을 열지 않는다. 원격 클라이언트는 Android 세션 토큰을 Bearer 헤더로 제공한다. 프록시는 형식을 확인하고 Android 세션 관리자가 만료·철회·입력 권한을 판정한다.
 
 공개 모드는 기본으로 꺼져 있다. 사용자가 공개를 명시적으로 선택해 `--funnel DIR`로 실행하면 `FunnelOnly` 리스너를 사용한다. 인증서 발급과 인터넷 공개가 발생할 수 있다. 인증서가 유효해도 서비스 외부 노출에 앞서 권한 검사와 철회 절차를 따로 확인해야 한다.
+
+P11 네트워크 디버그 빌드의 Fixture 읽기 전용 공개는 `--fixture-oauth DIR`를 사용한다. 같은 Tailnet의 브라우저가 동일 호스트를 사설 주소로 해석해도 OAuth 페이지를 열 수 있도록 두 경로에 같은 공개 핸들러를 적용한다. 사설 제어용 페어링 경로는 어느 쪽에도 제공하지 않는다.
 
 - `POST /mcp`에는 `Bearer cau_` 형식의 OAuth 토큰이 필요하다. Android가 발급한 내부 제어 세션 토큰은 공개 경로로 허용하지 않는다. 인증이 필요하면 HTTP 401과 보호 리소스 메타데이터 경로를 돌려준다.
 - 검색 경로는 `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`로 제한한다.

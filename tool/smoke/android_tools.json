@@ -196,7 +196,7 @@
         ],
         "type": "object"
       },
-      "description": "Replace an input's contents without submitting. pending_approval requires local confirmation. Do not retry."
+      "description": "Enter text without submitting. pending_approval means check android_status.lastAction, never resend; read a new screen after sent. Only locally opted-in Keep test sessions paste into focused empty rows. sent and display are not persistence: close and reopen to verify saved edits. Do not retry."
     },
     {
       "name": "android_scroll",

@@ -4,7 +4,10 @@ import com.coredoit.coredoit_android_use.engine.ControlEngine
 import com.coredoit.coredoit_android_use.engine.contract.*
 import com.coredoit.coredoit_android_use.mcp.LocalMcpServer
 import com.coredoit.coredoit_android_use.mcp.LoopbackClient
+import com.coredoit.coredoit_android_use.mcp.testPort
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import io.ktor.server.application.*
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
@@ -101,6 +104,78 @@ class OAuthServiceTest {
     private fun token(code: String, client: String = chat, status: Int = 200, pkce: String = verifier) =
         request("/oauth/token", "$client&grant_type=authorization_code&resource=$resource&code=$code&code_verifier=$pkce", status)
 
+    @Test fun fixtureDiagnosticsSeparatePairingFromAuthenticatedUseAndRevocation() {
+        val events = java.util.concurrent.CopyOnWriteArrayList<String>()
+        oauth = OAuthService(issuer, emptyList(), fixtureOnly = true) { active }.apply {
+            observe = { events.add(it.name) }
+        }
+        withServer {
+            val result = token(consent())
+            val access = Regex("cau_[A-Za-z0-9_-]+").find(result)!!.value
+            assertFalse(oauth.canRequest())
+            assertTrue(oauth.authorize("Bearer $access"))
+            oauth.close()
+            assertFalse(oauth.authorize("Bearer $access"))
+            assertEquals(listOf("CODE_READY", "FORM", "AUTHORIZE_REJECTED", "PAIRED",
+                "APPROVED", "REDIRECT", "AUTHORIZE_REJECTED", "TOKEN", "AUTHENTICATED", "REVOKED"), events)
+        }
+    }
+
+    @Test fun onlyPairingFormUsesOriginOnlyReferrerPolicy() = withServer {
+        val pin = oauth.issueCode()
+        val query = "$chat&resource=$resource&state=state&response_type=code&code_challenge_method=S256&code_challenge=$challenge"
+        val form = request("/oauth/authorize?$query")
+        fun policy(response: String) = response.lineSequence()
+            .single { it.startsWith("Referrer-Policy:", ignoreCase = true) }
+            .substringAfter(':').trim()
+        assertEquals("strict-origin", policy(form))
+        cookie = Regex("__Host-coredoit=[A-Za-z0-9_-]+").find(form)!!.value
+        csrf = Regex("""name="csrf" value="([^"]+)"""").find(form)!!.groupValues[1]
+        assertEquals("strict-origin", policy(pair(if (pin == "000000") "111111" else "000000", 403)))
+        assertEquals("no-referrer", policy(pair(pin)))
+        assertTrue(oauth.approve(requireNotNull(oauth.pending()).id))
+        assertEquals("no-referrer", policy(request("/oauth/authorize?poll=1", status = 302)))
+        assertEquals("no-referrer", policy(request("/.well-known/oauth-authorization-server")))
+    }
+
+    @Test fun simulatedCimdFixtureReadIsBoundToTargetAndRevocable() {
+        oauth = OAuthService(issuer, emptyList(), fixtureOnly = true) { active }.apply {
+            metadata = ChatGptMetadata { FakeHttps(it, DOCUMENT) }
+        }
+        val client = chat.replace("coredoit-chatgpt", encode(CHATGPT_ID))
+        val foreground = java.util.concurrent.atomic.AtomicReference("com.coredoit.fixture")
+        val screen = object : ScreenPort {
+            override fun read() = Screen(foreground.get(), 1, 1, listOf(
+                Node("a", "검색", "", listOf("click"), "0,0,1,1", "search")), false)
+            override fun perform(expected: Screen, command: Command, allowed: () -> Boolean): Outcome =
+                error("Fixture read grant must never reach platform actions")
+            override fun awaitChange(revision: Long, timeoutMs: Long) = Unit
+        }
+        val server = LocalMcpServer(ControlEngine(screen, { active }, { false }), oauth = { oauth })
+        port = testPort()
+        server.startOn(port, oauth::authorize)
+        try {
+            val response = token(consent(client + "&scope=phone%3Aread"), client)
+            val access = Regex("cau_[A-Za-z0-9_-]+").find(response)!!.value
+            val mcp = LoopbackClient(port) { access }
+            mcp.rpc("initialize", """{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}""")
+            mcp.rpc("notifications/initialized", "{}", 202)
+            val status = mcp.call("status")
+            assertEquals(JsonPrimitive(false), status["canControl"])
+            assertEquals(JsonPrimitive(false), status["canRequestActions"])
+            val frame = mcp.call("screen")
+            assertEquals(JsonPrimitive("com.coredoit.fixture"), frame["package"])
+            assertEquals(JsonPrimitive("검색"), frame.getValue("nodes").jsonArray.single().jsonObject["text"])
+            foreground.set("com.example.other")
+            assertEquals(JsonPrimitive("blocked_app"), mcp.call("screen")["errorCode"])
+            oauth.revokeClient()
+            mcp.rpc("tools/list", "{}", 401)
+        } finally {
+            oauth.close()
+            server.stop()
+        }
+    }
+
     @Test fun readOnlyMcpForBothRegisteredClients() {
         val screen = object : ScreenPort {
             override fun read() = Screen("com.coredoit.fixture", 1, 1, emptyList(), false)
@@ -109,13 +184,13 @@ class OAuthServiceTest {
             override fun awaitChange(revision: Long, timeoutMs: Long) = Unit
         }
         val server = LocalMcpServer(ControlEngine(screen, { active }, { false }), oauth = { oauth })
-        port = 8787
-        server.start(oauth::authorize)
+        port = testPort()
+        server.startOn(port, oauth::authorize)
         try {
             for (client in listOf(chat, claude)) {
                 val result = token(consent(client), client)
                 val access = Regex("cau_[A-Za-z0-9_-]+").find(result)!!.value
-                val mcp = LoopbackClient { access }
+                val mcp = LoopbackClient(port) { access }
                 mcp.rpc("initialize", """{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}""")
                 mcp.rpc("notifications/initialized", "{}", 202)
                 assertTrue("tools" in mcp.rpc("tools/list", "{}"))
@@ -147,8 +222,8 @@ class OAuthServiceTest {
         }
         val engine = ControlEngine(screen, { active }, { false }, consent = gate)
         val server = LocalMcpServer(engine, oauth = { oauth })
-        port = 8787
-        server.start(oauth::authorize)
+        port = testPort()
+        server.startOn(port, oauth::authorize)
         try {
             for (client in listOf(chat, claude)) {
                 deliveries.clear()
@@ -156,7 +231,7 @@ class OAuthServiceTest {
                 val code = consent(client + "&scope=" + encode("phone:read phone:request"),
                     name + " · 화면 읽기 및 동작 요청 (매번 승인 필요)")
                 val access = Regex("cau_[A-Za-z0-9_-]+").find(token(code, client))!!.value
-                val mcp = LoopbackClient { access }
+                val mcp = LoopbackClient(port) { access }
                 mcp.rpc("initialize", """{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}""")
                 mcp.rpc("notifications/initialized", "{}", 202)
                 assertEquals(JsonPrimitive(false), mcp.call("status")["canRequestActions"])
@@ -203,6 +278,102 @@ class OAuthServiceTest {
         assertTrue(oauth.approve(pending.id))
         request(original, status = 302)
         request("/oauth/authorize?poll=1", status = 403)
+    }
+
+    @Test fun fixtureSearchNeverUpgradesReadOnlyOrAcceptsOtherClients() = withServer {
+        oauth = OAuthService(issuer, emptyList(), fixtureOnly = true, fixtureSearch = true) { active }
+        assertTrue(request("/.well-known/oauth-protected-resource/mcp").contains("phone:request"))
+        val query = "resource=$resource&state=a&response_type=code&code_challenge_method=S256&code_challenge=$challenge"
+        request("/oauth/authorize?$claude&$query", status = 400)
+        request("/oauth/authorize?$chat&$query&scope=phone%3Arequest", status = 400)
+        token(consent())
+        assertFalse(oauth.canRequest())
+    }
+
+    @Test fun simulatedChatGptSearchNeedsSeparateApprovalsAndNewSnapshots() {
+        oauth = OAuthService(issuer, emptyList(), fixtureOnly = true, fixtureSearch = true) { active }
+        oauth.metadata = ChatGptMetadata { FakeHttps(it, DOCUMENT) }
+        val client = chat.replace("coredoit-chatgpt", encode(CHATGPT_ID))
+        val gate = com.coredoit.coredoit_android_use.engine.ActionConsent({ now }, fixtureSearchOnly = true) {
+            oauth.takeIf { it.canRequest() }?.accessId()
+        }
+        val pkg = "com.coredoit.fixture"
+        val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val portAdapter = object : ScreenPort {
+            override fun read(): Screen {
+                val node = when (calls.size) {
+                    0 -> Node("a", "검색어 입력", "", listOf("type"), "0,0,1,1", "$pkg:id/search_query")
+                    1 -> Node("b", "바다 연구소 · 부산", "", listOf("click"), "0,0,1,1", "$pkg:id/busan_row")
+                    else -> Node("c", "BUSAN-02", "", emptyList(), "0,0,1,1", "$pkg:id/detail_code")
+                }
+                return Screen(pkg, 9, calls.size.toLong(), listOf(node), false)
+            }
+            override fun perform(expected: Screen, command: Command, allowed: () -> Boolean): Outcome {
+                check(allowed() && expected == read())
+                calls.add(command.action)
+                return Outcome("sent")
+            }
+            override fun awaitChange(revision: Long, timeoutMs: Long) = Unit
+        }
+        val engine = ControlEngine(portAdapter, { active }, { false }, consent = gate)
+        val server = LocalMcpServer(engine, oauth = { oauth })
+        port = testPort()
+        server.startOn(port, oauth::authorize)
+        try {
+            val code = consent(client + "&scope=" + encode("phone:read phone:request"),
+                "ChatGPT · 화면 읽기 및 동작 요청 (매번 승인 필요)")
+            val access = Regex("cau_[A-Za-z0-9_-]+").find(token(code, client))!!.value
+            val mcp = LoopbackClient(port) { access }
+            mcp.rpc("initialize", """{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}""")
+            mcp.rpc("notifications/initialized", "{}", 202)
+            assertFalse(engine.canRequestActions())
+            gate.enable(true)
+            assertEquals(JsonPrimitive(false), mcp.call("status")["canControl"])
+            assertEquals(JsonPrimitive(true), mcp.call("status")["canRequestActions"])
+            fun args(id: String, extra: String = ""): String {
+                val frame = mcp.call("screen")
+                return """{"snapshotId":${frame["snapshotId"]},"nodeId":"$id"$extra}"""
+            }
+            fun approve() {
+                val item = gate.decide(gate.pending()!!.id, true)!!
+                assertEquals("sent", engine.deliver(item).outcome)
+                assertEquals("cancelled", engine.deliver(item).errorCode)
+                assertEquals(JsonPrimitive("sent"), mcp.call("status")["lastAction"])
+            }
+            val input = args("a", ""","text":"부산"""")
+            assertEquals(JsonPrimitive("pending_approval"), mcp.call("type", input)["outcome"])
+            assertTrue(calls.isEmpty())
+            approve()
+            assertEquals(JsonPrimitive("stale_snapshot"), mcp.call("type", input)["errorCode"])
+            assertEquals(JsonPrimitive("pending_approval"), mcp.call("click", args("b"))["outcome"])
+            gate.decide(gate.pending()!!.id, false)
+            assertEquals(JsonPrimitive("denied"), mcp.call("status")["lastAction"])
+            assertEquals(listOf("type"), calls)
+            assertEquals(JsonPrimitive("pending_approval"), mcp.call("click", args("b"))["outcome"])
+            approve()
+            assertEquals(listOf("type", "click"), calls)
+            assertEquals(JsonPrimitive("BUSAN-02"),
+                mcp.call("screen").getValue("nodes").jsonArray.single().jsonObject["text"])
+            oauth.revokeClient()
+            assertFalse(gate.enabled())
+            mcp.rpc("tools/list", "{}", 401)
+        } finally {
+            oauth.close()
+            server.stop()
+        }
+    }
+
+    @Test fun fixtureScopeOnly() = withServer {
+        oauth = OAuthService(issuer, emptyList(), fixtureOnly = true) { active }
+        for (path in listOf("oauth-authorization-server", "oauth-protected-resource/mcp")) {
+            val doc = request("/.well-known/$path")
+            assertTrue(doc.contains("phone:read"))
+            assertFalse(doc.contains("phone:request"))
+        }
+        val query = "resource=$resource&state=a&response_type=code&code_challenge_method=S256&code_challenge=$challenge"
+        request("/oauth/authorize?$claude&$query", status = 400)
+        request("/oauth/authorize?$chat&$query&scope=" + encode("phone:read phone:request"), status = 400)
+        assertTrue(token(consent()).contains("phone:read"))
     }
 
     @Test fun discoveryAndPkce() = withServer {

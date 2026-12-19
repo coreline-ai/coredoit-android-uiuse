@@ -1,0 +1,441 @@
+{
+  "schema": "parallel-dev-execution/v1",
+  "plan_id": "parallel_20261218_222705",
+  "plan_path": "/Volumes/Eprojects/projects_202612/coredoit-android-uiuse/dev-plan/parallel/parallel_20261218_222705.json",
+  "plan_sha256": "0ded610b2e21985ed49131c40ae3e56174f3f658722f0e6c1bd6a5c5a8f02d1c",
+  "initial_baseline": "0f5e5adaec89420c45d6eedcc180a40dc05e3095",
+  "common_commit": "d28478721799453d8f3e47c53f6ef37dea43aeec",
+  "lane_baseline": "d28478721799453d8f3e47c53f6ef37dea43aeec",
+  "units": {
+    "COMMON": {
+      "state": "passed",
+      "risk": "high",
+      "repo": "/Users/hwanchoi/.codex/worktrees/adv26-common/coredoit-android-uiuse",
+      "commit": "d28478721799453d8f3e47c53f6ef37dea43aeec",
+      "scope_status": "SCOPE_OK",
+      "scope_baseline": "0f5e5adaec89420c45d6eedcc180a40dc05e3095",
+      "scope_files": [
+        {
+          "status": "M",
+          "role": "path",
+          "path": "android/app/build.gradle.kts",
+          "owners": [
+            "COMMON"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/advanced/Contracts.kt",
+          "owners": [
+            "COMMON"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/test/kotlin/com/coredoit/coredoit_android_use/advanced/GrantTest.kt",
+          "owners": [
+            "COMMON"
+          ],
+          "outcome": "ok"
+        }
+      ],
+      "scope_fingerprint": "8f85563b6605cc3650c4e8b331c98430b0075a9720836236ab313122338c81a8",
+      "tests": [
+        {
+          "command": "gradle :app:testDebugUnitTest",
+          "exit_code": 0
+        }
+      ],
+      "qa": "PASS",
+      "reviewer": "specialist",
+      "requested_model": null,
+      "actual_model": null,
+      "updated_at": "2026-12-18T22:30:41+09:00"
+    },
+    "WS-01": {
+      "state": "passed",
+      "risk": "high",
+      "repo": "/Users/hwanchoi/.codex/worktrees/adv26-capture/coredoit-android-uiuse",
+      "commit": "f8b9e4cad12da89c765e44741d3b067931cca814",
+      "scope_status": "SCOPE_OK",
+      "scope_baseline": "d28478721799453d8f3e47c53f6ef37dea43aeec",
+      "scope_files": [
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/capture/WindowCapture.kt",
+          "owners": [
+            "WS-01"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/test/kotlin/com/coredoit/coredoit_android_use/capture/WindowCaptureTest.kt",
+          "owners": [
+            "WS-01"
+          ],
+          "outcome": "ok"
+        }
+      ],
+      "scope_fingerprint": "ce313d9038f61e9fe496fcd069ecaf6d9bbc6ee506414b5e3425561545c63edc",
+      "tests": [
+        {
+          "command": "gradle :app:testDebugUnitTest --tests '*.capture.*'",
+          "exit_code": 0
+        }
+      ],
+      "qa": "PASS",
+      "reviewer": "specialist",
+      "requested_model": null,
+      "actual_model": null,
+      "updated_at": "2026-12-18T22:32:11+09:00"
+    },
+    "WS-02": {
+      "state": "passed",
+      "risk": "high",
+      "repo": "/Users/hwanchoi/.codex/worktrees/adv26-vision/coredoit-android-uiuse",
+      "commit": "6534f9be6b937ac86655c9ac1ca1fa2ea2765d51",
+      "scope_status": "SCOPE_OK",
+      "scope_baseline": "d28478721799453d8f3e47c53f6ef37dea43aeec",
+      "scope_files": [
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/vision/OcrEngine.kt",
+          "owners": [
+            "WS-02"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/test/kotlin/com/coredoit/coredoit_android_use/vision/OcrEngineTest.kt",
+          "owners": [
+            "WS-02"
+          ],
+          "outcome": "ok"
+        }
+      ],
+      "scope_fingerprint": "76221f3429f7f41830f991a3d2d321d8338c027423528f731cad7fe09b83f9d9",
+      "tests": [
+        {
+          "command": "gradle :app:testDebugUnitTest --tests '*.vision.*'",
+          "exit_code": 0
+        }
+      ],
+      "qa": "PASS",
+      "reviewer": "specialist",
+      "requested_model": null,
+      "actual_model": null,
+      "updated_at": "2026-12-18T22:32:12+09:00"
+    },
+    "WS-03": {
+      "state": "passed",
+      "risk": "high",
+      "repo": "/Users/hwanchoi/.codex/worktrees/adv26-multiapp/coredoit-android-uiuse",
+      "commit": "c037fe194e6d5a1081731c5d47dd9317d34e16ca",
+      "scope_status": "SCOPE_OK",
+      "scope_baseline": "d28478721799453d8f3e47c53f6ef37dea43aeec",
+      "scope_files": [
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/multiapp/AppSwitcher.kt",
+          "owners": [
+            "WS-03"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/test/kotlin/com/coredoit/coredoit_android_use/multiapp/AppSwitcherTest.kt",
+          "owners": [
+            "WS-03"
+          ],
+          "outcome": "ok"
+        }
+      ],
+      "scope_fingerprint": "8fc4dd2bb9e58b3b35334f033655568fd05fa4d691f458aa796902a51a394f52",
+      "tests": [
+        {
+          "command": "gradle :app:testDebugUnitTest --tests '*.multiapp.*'",
+          "exit_code": 0
+        }
+      ],
+      "qa": "PASS",
+      "reviewer": "specialist",
+      "requested_model": null,
+      "actual_model": null,
+      "updated_at": "2026-12-18T22:32:12+09:00"
+    },
+    "WS-04": {
+      "state": "passed",
+      "risk": "high",
+      "repo": "/Users/hwanchoi/.codex/worktrees/adv26-automation/coredoit-android-uiuse",
+      "commit": "7ac3f2b2b5c30477fd5f09be1b4ee8d57f85cb9c",
+      "scope_status": "SCOPE_OK",
+      "scope_baseline": "d28478721799453d8f3e47c53f6ef37dea43aeec",
+      "scope_files": [
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/automation/Reminders.kt",
+          "owners": [
+            "WS-04"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/automation/TaskRunner.kt",
+          "owners": [
+            "WS-04"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/test/kotlin/com/coredoit/coredoit_android_use/automation/AutomationTest.kt",
+          "owners": [
+            "WS-04"
+          ],
+          "outcome": "ok"
+        }
+      ],
+      "scope_fingerprint": "b238e2c071cda796a8ccb09c8a861198672fd472fc1dc9c35f67e2c275cfdd10",
+      "tests": [
+        {
+          "command": "gradle :app:testDebugUnitTest --tests '*.automation.*'",
+          "exit_code": 0
+        }
+      ],
+      "qa": "PASS",
+      "reviewer": "specialist",
+      "requested_model": null,
+      "actual_model": null,
+      "updated_at": "2026-12-18T22:34:07+09:00"
+    },
+    "WS-05": {
+      "state": "passed",
+      "risk": "high",
+      "repo": "/Users/hwanchoi/.codex/worktrees/adv26-localai/coredoit-android-uiuse",
+      "commit": "f9fb13e2649c805fad1d25f979996d993244837f",
+      "scope_status": "SCOPE_OK",
+      "scope_baseline": "d28478721799453d8f3e47c53f6ef37dea43aeec",
+      "scope_files": [
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/localai/LocalModel.kt",
+          "owners": [
+            "WS-05"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/test/kotlin/com/coredoit/coredoit_android_use/localai/LocalModelTest.kt",
+          "owners": [
+            "WS-05"
+          ],
+          "outcome": "ok"
+        }
+      ],
+      "scope_fingerprint": "404bedceb0f22cf1c28eb50fe7609c4977e7e48c58beed573ec480c63a91b409",
+      "tests": [
+        {
+          "command": "gradle :app:testDebugUnitTest --tests '*.localai.*'",
+          "exit_code": 0
+        }
+      ],
+      "qa": "PASS",
+      "reviewer": "specialist",
+      "requested_model": null,
+      "actual_model": null,
+      "updated_at": "2026-12-18T22:34:07+09:00"
+    },
+    "INTEGRATION": {
+      "state": "passed",
+      "risk": "high",
+      "repo": "/Volumes/Eprojects/projects_202612/coredoit-android-uiuse",
+      "commit": "ec0cc916babc0acd516b598c47f3e2bd2e41d5d7",
+      "scope_status": "SCOPE_OK",
+      "scope_baseline": "1e574748ec8c7f7f97e0b3112266a3c458d0f48b",
+      "scope_files": [
+        {
+          "status": "M",
+          "role": "path",
+          "path": "README.md",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "M",
+          "role": "path",
+          "path": "android/app/src/main/AndroidManifest.xml",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "M",
+          "role": "path",
+          "path": "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/ControlApplication.kt",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "M",
+          "role": "path",
+          "path": "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/MainActivity.kt",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "M",
+          "role": "path",
+          "path": "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/engine/ControlEngine.kt",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/integration/DeviceReview.kt",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/integration/LocalFeatures.kt",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "M",
+          "role": "path",
+          "path": "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/mcp/LocalMcpServer.kt",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "M",
+          "role": "path",
+          "path": "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/mcp/ScreenTools.kt",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "M",
+          "role": "path",
+          "path": "android/app/src/main/kotlin/com/coredoit/coredoit_android_use/session/ActivityLog.kt",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "M",
+          "role": "path",
+          "path": "android/app/src/main/res/xml/control_service.xml",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "A",
+          "role": "path",
+          "path": "android/app/src/test/kotlin/com/coredoit/coredoit_android_use/integration/LocalContractTest.kt",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "M",
+          "role": "path",
+          "path": "dev-plan/implement_20261218_222141.md",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "A",
+          "role": "path",
+          "path": "lib/local_features.dart",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "M",
+          "role": "path",
+          "path": "lib/main.dart",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        },
+        {
+          "status": "A",
+          "role": "path",
+          "path": "test/local_features_test.dart",
+          "owners": [
+            "INTEGRATION"
+          ],
+          "outcome": "ok"
+        }
+      ],
+      "scope_fingerprint": "1866a3b1113bc6cac7d37b9a23311399c3d610661b9c6daaf6714b2d50c6c904",
+      "tests": [
+        {
+          "command": "flutter test",
+          "exit_code": 0
+        },
+        {
+          "command": "gradle :app:testDebugUnitTest",
+          "exit_code": 0
+        }
+      ],
+      "qa": "PASS",
+      "reviewer": "specialist",
+      "requested_model": null,
+      "actual_model": null,
+      "updated_at": "2026-12-18T22:39:37+09:00"
+    }
+  },
+  "created_at": "2026-12-18T22:27:18+09:00",
+  "updated_at": "2026-12-18T22:39:37+09:00"
+}

@@ -5,6 +5,7 @@ import com.coredoit.coredoit_android_use.advanced.Feature
 import com.coredoit.coredoit_android_use.advanced.Grant
 import com.coredoit.coredoit_android_use.session.ActivityLog
 import android.app.Application
+import com.coredoit.coredoit_android_use.session.PrivateWindow
 import com.coredoit.coredoit_android_use.oauth.Provider
 import com.coredoit.coredoit_android_use.oauth.StaticClient
 import com.coredoit.coredoit_android_use.engine.ActionConsent
@@ -22,6 +23,7 @@ import com.coredoit.coredoit_android_use.access.ControlService
 import com.coredoit.coredoit_android_use.bridge.ControlStatus
 import com.coredoit.coredoit_android_use.mcp.LocalMcpServer
 import com.coredoit.coredoit_android_use.access.AndroidScreenPort
+import com.coredoit.coredoit_android_use.access.KeepPasteScope
 import com.coredoit.coredoit_android_use.engine.ControlEngine
 import com.coredoit.coredoit_android_use.session.SessionManager
 import java.util.concurrent.Executors
@@ -36,6 +38,7 @@ class ControlApplication : Application() {
             File(noBackupFilesDir, "tailnet"))
     }
     @Volatile private var publicMode = false
+    @Volatile private var fixtureSearch = false
     @Volatile private var oauth: OAuthService? = null
     private val optionalClients by lazy {
         buildList {
@@ -47,9 +50,20 @@ class ControlApplication : Application() {
     }
     private val actionWorker = Executors.newSingleThreadExecutor()
     @Volatile private var currentEngine: ControlEngine? = null
-    private val actions = ActionConsent(SystemClock::elapsedRealtime) {
+    private val actions: ActionConsent = ActionConsent(SystemClock::elapsedRealtime,
+        fixtureSearchOnly = BuildConfig.P11_FIXTURE_PRIVATE,
+        onRequest = { item ->
+            if (fixtureSearch) main.post { presentSearchAction(item) }
+        }) {
         currentOAuth()?.takeIf { it.canRequest() }?.accessId()
     }
+    private fun presentSearchAction(item: ActionConsent.Request) {
+        if (!fixtureSearch || actions.pending() !== item) return
+        FixtureActionPrompt.show(item, { fixtureSearch && actions.pending() === item }) { approve ->
+            if (approve) approveAction(item.id) {} else denyAction(item.id) {}
+        }
+    }
+
     private val pairingLock = Any()
 
     private fun currentOAuth(): OAuthService? = synchronized(pairingLock) {
@@ -57,15 +71,22 @@ class ControlApplication : Application() {
         val url = view.url ?: return null
         if (!publicMode || !session.active || session.control || !tailnet.running) return null
         val id = epoch.get()
-        oauth ?: OAuthService(url.removeSuffix("/mcp"), optionalClients) {
+        oauth ?: OAuthService(url.removeSuffix("/mcp"), optionalClients, fixtureOnly = BuildConfig.P11_FIXTURE_PRIVATE,
+            fixtureSearch = fixtureSearch) {
             id == epoch.get() && publicMode && tailnet.view === view && tailnet.running &&
                 session.active && !session.control && ControlService.ready()
-        }.also { oauth = it }
+        }.also { service ->
+            if (BuildConfig.DEBUG && BuildConfig.P11_FIXTURE_PRIVATE) {
+                service.observe = { event -> android.util.Log.i("CoredoitOAuth", event.name) }
+            }
+            oauth = service
+        }
     }
 
     private val inventory = com.coredoit.coredoit_android_use.session.InventoryGrant(SystemClock::elapsedRealtime)
 
     fun inventoryOwner(name: String): String? {
+        if (BuildConfig.P11_FIXTURE_PRIVATE) return null
         val auth = currentOAuth() ?: return null
         val owner = auth.accessId() ?: return null
         return owner.takeIf { auth.clientName() == name && auth.accessId() == owner }
@@ -102,12 +123,15 @@ class ControlApplication : Application() {
         actions.enable(false)
         val old = synchronized(pairingLock) {
             publicMode = false
+            fixtureSearch = false
             oauth.also { oauth = null }
         }
         old?.close()
         tailnet.stop()
     }
 
+    @Volatile private var standby: PrivateWindow? = null
+    @Volatile private var privateGroup: LocalFeatures? = null
     private var proof: BridgeProof? = null
     private val catalog by lazy { AppCatalog(this) }
     @Volatile private var selected: AppCatalog.Target? = null
@@ -124,7 +148,7 @@ class ControlApplication : Application() {
     fun setProtected(name: String, protect: Boolean, callback: (Result<Unit>) -> Unit) {
         worker.execute {
             val result = runCatching {
-                check(!session.active)
+                check(!session.active && standby == null)
                 catalog.protect(name, protect)
             }
             main.post { callback(result) }
@@ -143,6 +167,12 @@ class ControlApplication : Application() {
     fun status(reveal: Boolean): ControlStatus {
         val active = server?.running == true && session.active && ControlService.ready()
         val network = tailnet.view
+        standby?.let { window ->
+            val granted = window.current() != null && ControlService.ready() && tailnet.running
+            return ControlStatus(connected = ControlService.connected, active = granted,
+                control = granted && window.control, target = privateGroup?.active ?: window.target, events = activityLog.recent(),
+                networkState = (if (window.workflow) "standby_group_" else "standby_") + network.state, funnel = false, remoteActions = false)
+        }
         val auth = if (active) currentOAuth() else null
         val pending = auth?.pending()
         val item = if (active) actions.pending() else null
@@ -160,7 +190,7 @@ class ControlApplication : Application() {
     fun setupUrl() = tailnet.setupUrl()
 
     fun loginUrl(): String {
-        check(status(false).active)
+        check(status(false).active || standby?.open() == true)
         return tailnet.loginUrl()
     }
 
@@ -171,13 +201,18 @@ class ControlApplication : Application() {
         }
     }
 
-    fun connectNetwork(callback: (Result<Unit>) -> Unit, funnel: Boolean = false) {
-        val id = epoch.get()
+    fun connectNetwork(callback: (Result<Unit>) -> Unit, funnel: Boolean = false,
+                       expectedEpoch: Long? = null, search: Boolean = false) {
+        val id = expectedEpoch ?: epoch.get()
         networkAction(callback) {
-            check(id == epoch.get() && status(false).active && tailnet.view.state == "idle")
+            check(standby == null && id == epoch.get() && status(false).active && tailnet.view.state == "idle")
             check(selected?.let(catalog::valid) == true)
             check(local == null)
             check(!funnel || !session.control)
+            if (funnel && BuildConfig.P11_FIXTURE_PRIVATE) check(session.target == "com.coredoit.fixture")
+            check(!search || (BuildConfig.DEBUG && BuildConfig.P11_FIXTURE_PRIVATE &&
+                funnel && expectedEpoch != null && session.target == "com.coredoit.fixture"))
+            fixtureSearch = search
             publicMode = funnel
             try {
                 tailnet.start(checkNotNull(proof).encodedKey(), funnel)
@@ -190,7 +225,7 @@ class ControlApplication : Application() {
     }
 
     fun disconnectNetwork(callback: (Result<Unit>) -> Unit) =
-        networkAction(callback) { closeNetwork() }
+        networkAction(callback) { check(standby == null); closeNetwork() }
 
     fun issueCode(callback: (Result<String>) -> Unit) =
         networkAction(callback) {
@@ -221,6 +256,11 @@ class ControlApplication : Application() {
             val item = checkNotNull(actions.decide(id, true))
             actionWorker.execute {
                 val result = engine.deliver(item)
+                if (BuildConfig.DEBUG && BuildConfig.P11_FIXTURE_PRIVATE &&
+                    item.command.action in setOf("type", "click")) {
+                    val stage = if (result.outcome == "sent") "SENT" else "NOT_CONFIRMED"
+                    android.util.Log.i("CoredoitRead", "${item.command.action}_$stage")
+                }
                 log.record(item.command.action, when (result.outcome) {
                     "sent" -> ActivityLog.Result.OK
                     "not_sent" -> ActivityLog.Result.DENIED
@@ -243,6 +283,13 @@ class ControlApplication : Application() {
 
     // Only the single session worker creates and closes the transport.
     private fun closeServer() {
+        standby?.let {
+            it.close()
+            standby = null
+            privateGroup = null
+            StandbyPrompt.cancel()
+            ControlService.bindPort(null)
+        }
         local = null
         currentEngine = null
         proof = null
@@ -253,9 +300,167 @@ class ControlApplication : Application() {
         server = null
     }
 
+    // A USB preparation is not a grant. A local start, stop or revocation invalidates it.
+    internal fun idleEpoch(): Long? {
+        val id = epoch.get()
+        return id.takeIf { !session.active && server == null && !publicMode && epoch.get() == id }
+    }
+
+    internal fun stopIfCurrent(id: Long): Boolean {
+        if (!epoch.compareAndSet(id, id + 1)) return false
+        closeSession(null)
+        return true
+    }
+
+    internal fun fixtureGrant(id: Long, control: Boolean): String? {
+        val state = status(true)
+        return state.token?.takeIf { epoch.get() == id && state.target == "com.coredoit.fixture" &&
+            state.control == control && state.funnel != true && local == null }
+    }
+
+    internal fun launchApprovedFixture(activity: MainActivity, id: Long) {
+        val pinned = selected ?: return
+        if (pinned.name == "com.coredoit.fixture" && catalog.valid(pinned) &&
+            fixtureGrant(id, false) != null && UsbApprovalProvider.foreground === activity) {
+            activity.startActivity(android.content.Intent.makeMainActivity(pinned.component))
+        }
+    }
+
+    // Bind the local confirmation to this exact read-only session AND issuer lifetime.
+    internal fun fixtureAuth(id: Long): OAuthService? {
+        if (!BuildConfig.DEBUG || !BuildConfig.P11_FIXTURE_PRIVATE || epoch.get() != id ||
+            session.target != "com.coredoit.fixture" || local != null || session.control ||
+            !ControlService.ready()) return null
+        return currentOAuth()?.takeIf { epoch.get() == id }
+    }
+
+    internal fun openPairedFixture(activity: MainActivity, id: Long, auth: OAuthService) {
+        val target = checkNotNull(selected)
+        check(target.name == "com.coredoit.fixture" && catalog.valid(target))
+        check(UsbApprovalProvider.foreground === activity && fixtureAuth(id) === auth &&
+            auth.clientName() == "ChatGPT" && (!auth.canRequest() || fixtureSearch))
+        if (auth.canRequest()) actions.enable(true)
+        activity.startActivity(android.content.Intent.makeMainActivity(target.component))
+    }
+
+    // Explicit local approval can replace only the exact private window shown in the dialog.
+    internal fun privatePreparation(): Pair<Long, String?>? {
+        val id = epoch.get()
+        val target = standby?.target
+        if (target == null && idleEpoch() != id) return null
+        return if (epoch.get() == id && !publicMode) id to target else null
+    }
+
+    internal fun prepareApprovedApp(activity: MainActivity, expected: Pair<Long, String?>,
+                                    target: String, paste: KeepPasteScope?, workflow: Boolean, callback: (Result<Unit>) -> Unit) {
+        check(BuildConfig.DEBUG && BuildConfig.P11_FIXTURE_PRIVATE)
+        fun startWaiting(id: Long) {
+            if (UsbApprovalProvider.foreground !== activity || idleEpoch() != id) {
+                callback(Result.failure(IllegalStateException("Preparation changed")))
+                return
+            }
+            waitPrivate(target, true, id, paste, workflow, callback)
+        }
+        if (expected != privatePreparation()) {
+            callback(Result.failure(IllegalStateException("Session changed")))
+        } else if (expected.second == null) {
+            startWaiting(expected.first)
+        } else if (epoch.compareAndSet(expected.first, expected.first + 1)) {
+            closeSession { result ->
+                result.fold({ startWaiting(expected.first + 1) }, { callback(Result.failure(it)) })
+            }
+        } else callback(Result.failure(IllegalStateException("Session changed")))
+    }
+
+    internal fun revokePrivate() {
+        checkNotNull(standby).revoke()
+        StandbyPrompt.cancel()
+    }
+
+    // Private waiting is deliberately separate from ordinary sessions and OAuth.
+    internal fun waitPrivate(target: String, control: Boolean, idle: Long, paste: KeepPasteScope? = null, workflow: Boolean = false,
+                             callback: (Result<Unit>) -> Unit) {
+        if (idleEpoch() != idle || !epoch.compareAndSet(idle, idle + 1)) {
+            callback(Result.failure(IllegalStateException("Session changed")))
+            return
+        }
+        val id = idle + 1
+        networkAction(callback) {
+            check(epoch.get() == id && server == null && tailnet.view.state == "idle" &&
+                ControlService.ready() && !publicMode && !session.active)
+            val app = catalog.resolve(target)
+            check(paste == null || (BuildConfig.DEBUG && BuildConfig.P11_FIXTURE_PRIVATE &&
+                control && target == KeepPasteScope.PACKAGE))
+            val group = if (!workflow) emptyMap() else {
+                check(BuildConfig.DEBUG && BuildConfig.P11_FIXTURE_PRIVATE && control &&
+                    paste == null && target == PrivateWorkflow.apps.first())
+                PrivateWorkflow.apps.associateWith(catalog::resolve)
+            }
+            val window = PrivateWindow(target, control, workflow, SystemClock::elapsedRealtime)
+            val port = AndroidScreenPort(target).also { it.pasteScope = paste }
+            val log = ActivityLog()
+            fun valid() = epoch.get() == id && standby === window && window.open() &&
+                ControlService.ready() && !publicMode && tailnet.running &&
+                tailnet.view.state == "connected" && catalog.valid(app)
+            val key = BridgeProof { valid() }
+            var bound: Pair<Long, LocalFeatures>? = null
+            fun scopedFeatures(): LocalFeatures = synchronized(window) {
+                val generation = checkNotNull(window.current())
+                bound?.takeIf { it.first == generation }?.let { return@synchronized it.second }
+                val live = { window.current() == generation && valid() }
+                check(live())
+                val grant = Grant(group.keys, setOf(Feature.SWITCH), SystemClock.elapsedRealtime() + 600_000)
+                val extension = LocalFeatures(grant, group, target, live, catalog::valid, bind = { next ->
+                    val scopedPort = AndroidScreenPort(next.name)
+                    val ok = { live() && catalog.valid(next) }
+                    check(ok())
+                    ControlService.bindPort(scopedPort)
+                    ControlEngine(scopedPort, ok, ok, next.name, next.label, PlatformCommands(next, ok))
+                }, revoke = {
+                    synchronized(window) { if (window.current() == generation) window.revoke() }
+                })
+                privateGroup = extension
+                bound = generation to extension
+                extension
+            }
+            val next = LocalMcpServer(null, log, key, pair = { number ->
+                val revision = window.revision()
+                if (valid() && StandbyPrompt.ask(this, window, number, if (workflow) PrivateWorkflow.label else app.label, paste != null, ::valid) && valid())
+                    window.approve(revision) else null
+            }, sessionFeatures = if (workflow) ::scopedFeatures else null, sessionEngine = {
+                // A new grant never reactivates old MCP sessions or snapshot references.
+                val generation = window.current()
+                val read = { generation != null && valid() && window.current() == generation }
+                val write = { control && read() }
+                ControlEngine(port, read, write, target, app.label, PlatformCommands(app, write))
+            })
+            try {
+                standby = window
+                activityLog = log
+                ControlService.bindPort(port)
+                next.start { header -> valid() && window.authorize(header) }
+                server = next
+                check(epoch.get() == id && ControlService.ready())
+                tailnet.start(key.encodedKey(), false)
+                worker.schedule({ stopIfCurrent(id) }, if (workflow) 10L else 30L, TimeUnit.MINUTES)
+                check(epoch.get() == id && ControlService.ready())
+            } catch (e: Exception) {
+                closeServer()
+                throw e
+            }
+        }
+    }
+
     fun start(target: String, control: Boolean, callback: (Result<ControlStatus>) -> Unit,
-              features: Set<Feature> = emptySet(), extra: Set<String> = emptySet()) {
-        val id = epoch.incrementAndGet()
+              features: Set<Feature> = emptySet(), extra: Set<String> = emptySet(),
+              idle: Long? = null) {
+        val id = if (idle == null) epoch.incrementAndGet() else {
+            if (idleEpoch() != idle || !epoch.compareAndSet(idle, idle + 1)) {
+                callback(Result.failure(IllegalStateException("Session changed")))
+                return
+            }
+            idle + 1
+        }
         worker.execute {
             val result = runCatching {
                 session.stop()
@@ -351,6 +556,10 @@ class ControlApplication : Application() {
 
     fun stop(callback: ((Result<ControlStatus>) -> Unit)? = null) {
         epoch.incrementAndGet()
+        closeSession(callback)
+    }
+
+    private fun closeSession(callback: ((Result<ControlStatus>) -> Unit)?) {
         session.stop()
         worker.execute {
             val result = runCatching {

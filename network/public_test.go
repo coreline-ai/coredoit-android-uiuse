@@ -52,7 +52,7 @@ func TestPublicBoundary(t *testing.T) {
 		path   string
 		status int
 	}{
-		{"/internal/proof/abc", 404}, {"/mcp", 401}, {"/mcp?access_token=x", 403}, {"/%6dcp", 403}, {"/oauth/token", 405}, {"/oauth/revoke", 405}, {"/oauth/register", 404}, {"/admin", 404},
+		{"/internal/proof/abc", 404}, {"/pair", 404}, {"/internal/pair", 404}, {"/mcp", 401}, {"/mcp?access_token=x", 403}, {"/%6dcp", 403}, {"/oauth/token", 405}, {"/oauth/revoke", 405}, {"/oauth/register", 404}, {"/admin", 404},
 	} {
 		req := httptest.NewRequest("GET", tc.path, nil)
 		req.Host = sampleHost
@@ -87,6 +87,30 @@ func TestPublicAuthorization(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		if rec.Code != 302 || rec.Header().Get("Location") != callback || len(rec.Header().Values("Set-Cookie")) != 1 || rec.Header().Get("Set-Cookie") != cookie {
 			t.Fatal("redirect mismatch")
+		}
+	}
+}
+
+func TestPairingFormOriginPolicy(t *testing.T) {
+	h := publicHandler(fakeTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "POST" && r.Header.Get("Origin") != "https://"+sampleHost {
+			t.Fatal("invalid origin crossed the public boundary")
+		}
+		return &http.Response{StatusCode: 200, Body: http.NoBody, Header: http.Header{"Referrer-Policy": {"strict-origin"}}}, nil
+	}), sampleHost)
+	for _, origin := range []string{"null", "https://other.example", "https://" + sampleHost} {
+		req := httptest.NewRequest("POST", authorizePath, strings.NewReader("test"))
+		req.Host = sampleHost
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if origin == "https://"+sampleHost {
+			if rec.Code != 200 || rec.Header().Get("Referrer-Policy") != "strict-origin" {
+				t.Fatal("pairing response policy overwritten")
+			}
+		} else if rec.Code != 403 {
+			t.Fatal("unexpected origin allowed")
 		}
 	}
 }

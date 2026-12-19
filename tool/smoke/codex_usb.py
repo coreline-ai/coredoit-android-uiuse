@@ -1,4 +1,4 @@
-"""Project-local stdio to K8 MCP bridge. No device access until android_connect."""
+"""Project-local USB MCP bridge. Offline until android_connect or explicit CLI setup."""
 import contextlib
 import json
 import os
@@ -8,27 +8,139 @@ import select
 import shutil
 import subprocess
 import sys
+import time
 
 from mcp_smoke import Client, VERSIONS
 
-SERIAL_FILE = Path(__file__).resolve().parents[2] / ".codex" / "k8-serial"
-SERIAL = os.getenv("COREDOIT_K8_SERIAL") or (SERIAL_FILE.read_text().strip() if SERIAL_FILE.exists() else "")
-if not re.fullmatch(r"[A-Za-z0-9_-]+", SERIAL):
-    raise RuntimeError("Set COREDOIT_K8_SERIAL or .codex/k8-serial")
-
-ADB = [shutil.which("adb") or os.path.expanduser("~/.local/bin/adb"),
-       "-P", "5041", "-s", SERIAL]
-FIX = ["run-as", "com.coredoit.fixture"]
+LOCAL = Path(__file__).resolve().parents[2] / ".codex"
+PROFILES = {"p11": ("5037", "Lenovo TB-J606F"), "k8": ("5041", "IM-H842")}
+BOUND = None
 
 
-def adb(*args, timeout=12):
-    return subprocess.check_output(ADB + list(args), timeout=timeout, stdin=subprocess.DEVNULL,
+def adb_binary():
+    explicit = os.getenv("COREDOIT_ADB")
+    if explicit:
+        return explicit
+    sdk = os.getenv("ANDROID_HOME") or os.getenv("ANDROID_SDK_ROOT") or "~/Library/Android/sdk"
+    for path in (shutil.which("adb"), Path(sdk).expanduser() / "platform-tools/adb",
+                 Path.home() / ".local/bin/adb"):
+        if path and os.access(path, os.X_OK):
+            return str(path)
+    raise RuntimeError("Set COREDOIT_ADB to the Android SDK adb executable")
+
+
+def resolve_device():
+    profile = os.getenv("COREDOIT_DEVICE")
+    if not profile and (os.getenv("COREDOIT_K8_SERIAL") or (LOCAL / "k8-serial").is_file()):
+        profile = "k8"
+    if profile not in PROFILES:
+        raise RuntimeError("Select a device profile")
+    port, expected = PROFILES[profile]
+    if profile == "p11":
+        port = os.getenv("COREDOIT_P11_ADB_PORT", port)
+        if port not in ("5037", "5041"):
+            raise RuntimeError("Unknown P11 ADB server")
+    serial = os.getenv(f"COREDOIT_{profile.upper()}_SERIAL")
+    if not serial:
+        serial = (LOCAL / (profile + "-serial")).read_text().strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", serial):
+        raise RuntimeError("Invalid device configuration")
+    base = [adb_binary(), "-P", port]
+    rows = [line.split() for line in output(base + ["devices", "-l"]).splitlines()
+            if line.split()[:1] == [serial]]
+    if len(rows) != 1 or rows[0][1:2] != ["device"]:
+        raise RuntimeError("Selected device is not uniquely available")
+    ids = [item.split(":")[1] for item in rows[0] if re.fullmatch(r"transport_id:[0-9]+", item)]
+    if len(ids) != 1 or not any(item.startswith("usb:") for item in rows[0]):
+        raise RuntimeError("USB transport required")
+    cmd = base + ["-t", ids[0]]
+    if output(cmd + ["shell", "getprop", "ro.product.model"]) != expected:
+        raise RuntimeError("Unexpected device")
+    return cmd
+
+
+def output(cmd, timeout=12):
+    return subprocess.check_output(cmd, timeout=timeout, stdin=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL).decode().strip()
 
 
 def check_device():
-    if adb("shell", "getprop", "ro.product.model") != "IM-H842":
-        raise RuntimeError("K8 required")
+    global BOUND
+    BOUND = resolve_device()
+
+
+def adb(*args, timeout=12):
+    if not BOUND:
+        raise RuntimeError("No verified device")
+    return output(BOUND + list(args), timeout)
+
+
+FIX = ["run-as", "com.coredoit.fixture"]
+
+
+def approval_status():
+    """P11 diagnostic only; never consume preparation or print a grant."""
+    from usb_session import APPROVAL_FAILURES
+    if os.getenv("COREDOIT_DEVICE") != "p11":
+        raise RuntimeError("P11 profile required")
+    check_device()
+    response = adb("exec-out", "content", "call", "--uri",
+                   "content://com.coredoit.coredoit_android_use.usb", "--method", "approval_status")
+    match = re.fullmatch(r"Result: Bundle\[\{state=([a-z_]+)\}\]", response)
+    if match and (match[1] in APPROVAL_FAILURES or match[1] in {
+            "idle", "prepared", "requested", "shown", "waiting", "starting", "granted"}):
+        return match[1]
+    return "invalid_response"
+
+
+def fixture_setup(scope):
+    """Prepare only the bundled Fixture. No input injection, prompts or credentials."""
+    if os.getenv("COREDOIT_DEVICE") != "p11" or scope not in ("read", "control", "finish-read"):
+        raise RuntimeError("P11 Fixture profile required")
+    check_device()
+    pkg = "com.coredoit.coredoit_android_use"
+    call = ["exec-out", "content", "call", "--uri", f"content://{pkg}.usb", "--method"]
+    if scope == "finish-read":
+        call += ["finish_fixture_read"]
+    else:
+        call += ["prepare_fixture", "--arg", scope]
+        for name in (pkg, "com.coredoit.fixture"):
+            if not adb("shell", "pm", "path", name).startswith("package:"):
+                raise RuntimeError("Management app or Fixture missing")
+        launch = adb("shell", "am", "start", "-W", "-n", f"{pkg}/.MainActivity")
+        if "Status: ok" not in launch.splitlines():
+            raise RuntimeError("Management app unavailable")
+    deadline = time.monotonic() + 5
+    separate_task = False
+    while True:
+        if resolve_device() != BOUND:
+            raise RuntimeError("Device changed")
+        response = adb(*call)
+        match = re.fullmatch(r"Result: Bundle\[\{state=([a-z_]+)\}\]", response)
+        if not match:
+            raise RuntimeError("P11 Fixture preparation not available")
+        state = match[1]
+        # A read approval may have opened Fixture on top of MainActivity in
+        # the same task. A successful am start then restores Fixture instead.
+        if (state == "no_focus" and scope != "finish-read" and not separate_task
+                and time.monotonic() >= deadline):
+            windows = adb("shell", "dumpsys", "window")
+            if not any("mCurrentFocus=" in line and " com.coredoit.fixture/" in line
+                       for line in windows.splitlines()):
+                return state
+            if resolve_device() != BOUND:
+                raise RuntimeError("Device changed")
+            # NEW_TASK | MULTIPLE_TASK: preserve the target screen. Never retry approval.
+            launch = adb("shell", "am", "start", "-W", "-f", "0x18000000",
+                         "-n", f"{pkg}/.MainActivity")
+            if "Status: ok" not in launch.splitlines():
+                return state
+            separate_task = True
+            deadline = time.monotonic() + 5
+            continue
+        if state not in ("no_focus", "accessibility") or time.monotonic() >= deadline:
+            return state
+        time.sleep(0.35)
 
 
 class UsbClient(Client):
@@ -48,7 +160,8 @@ class UsbClient(Client):
 def connect(token):
     if not re.fullmatch(r"[A-Za-z0-9_-]{22}", token):
         raise RuntimeError("Invalid USB grant")
-    check_device()
+    if resolve_device() != BOUND:
+        raise RuntimeError("Device changed during approval")
     client = UsbClient(0)
     client.headers.update(Host="127.0.0.1:8787", Authorization="Bearer " + token)
     try:
@@ -82,7 +195,7 @@ def serve(token):
             except KeyError:
                 reply["error"] = dict(code=-32601, message="Unsupported method")
             except Exception:
-                reply["error"] = dict(code=-32000, message="Check K8 session and permissions")
+                reply["error"] = dict(code=-32000, message="Check device session and permissions")
             if ident is not None:
                 print(json.dumps(reply), flush=True)
 
@@ -108,7 +221,9 @@ class StdioProbe(Client):
 
 def verify():
     check_device()
-    cmd = ADB + ["shell", "am", "instrument", "-w", "-e", "class",
+    if os.getenv("COREDOIT_DEVICE", "k8") != "k8":
+        raise RuntimeError("Legacy fixture verify supports K8 only")
+    cmd = BOUND + ["shell", "am", "instrument", "-w", "-e", "class",
                  "com.coredoit.fixture.LiveServiceTest#usbFixture", "-e", "usbFixture",
                  "once", "com.coredoit.fixture.test/androidx.test.runner.AndroidJUnitRunner"]
     with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True) as test:
@@ -138,18 +253,40 @@ def verify():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--verify-fixture"]:
+    if sys.argv[1:] == ["--approval-status"]:
+        try:
+            print(approval_status())
+        except (OSError, subprocess.SubprocessError, RuntimeError):
+            sys.exit("P11 approval status unavailable")
+    elif len(sys.argv) == 3 and sys.argv[1] == "--prepare-fixture":
+        try:
+            state = fixture_setup(sys.argv[2])
+        except (OSError, subprocess.SubprocessError, RuntimeError) as error:
+            sys.exit(str(error) if isinstance(error, RuntimeError) else "P11 setup unavailable")
+        print(state)
+        sys.exit(0 if state in ("ready", "stopped") else 1)
+    elif sys.argv[1:] == ["--verify-fixture"]:
         verify()
     elif len(sys.argv) == 1:
         if os.environ.get("COREDOIT_MCP_TOKEN"):
+            check_device()
             serve(os.environ.pop("COREDOIT_MCP_TOKEN"))
         else:
-            from usb_session import Session, request_grant, serve_offline
+            from usb_session import ApprovalFailure, Session, request_grant, serve_offline
 
             def approve():
                 check_device()
-                return request_grant(adb)
+                return request_grant(adb, p11=os.getenv("COREDOIT_DEVICE") == "p11")
 
-            serve_offline(Session(approve, connect))
+            def approve_fixture(scope):
+                state = fixture_setup(scope)
+                if state != "ready":
+                    raise ApprovalFailure(state)
+                if resolve_device() != BOUND:
+                    raise ApprovalFailure("session_changed")
+                return request_grant(adb, p11=True)
+
+            fixture = approve_fixture if os.getenv("COREDOIT_DEVICE") == "p11" else None
+            serve_offline(Session(approve, connect, fixture))
     else:
         sys.exit(2)

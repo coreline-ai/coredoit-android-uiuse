@@ -1,6 +1,7 @@
 package com.coredoit.coredoit_android_use.mcp
 
 import com.coredoit.coredoit_android_use.integration.LocalFeatures
+import com.coredoit.coredoit_android_use.BuildConfig
 import com.coredoit.coredoit_android_use.advanced.Feature
 import com.coredoit.coredoit_android_use.capture.WindowCapture
 import io.modelcontextprotocol.kotlin.sdk.types.ImageContent
@@ -37,6 +38,11 @@ private fun result(json: JsonObject, error: Boolean = false) =
 private fun Outcome.response() = result(buildJsonObject {
     put("outcome", outcome)
     errorCode?.let { put("errorCode", it) }
+    inputMethod?.let { put("inputMethod", it) }
+    display?.let {
+        put("display", it)
+        put("persistence", "unverified")
+    }
 }, error = outcome !in setOf("sent", "pending_approval"))
 
 private fun Snapshot.response() = result(buildJsonObject {
@@ -101,7 +107,8 @@ fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = Activit
                     response.also {
                         if (action && (it.content.firstOrNull() as? TextContent)?.text
                                 ?.contains("pending_approval") == true) outcome = ActivityLog.Result.PENDING
-                        else if (it.isError != true) outcome = ActivityLog.Result.OK
+                        else if (it.isError != true) outcome =
+                            if (name == "type") ActivityLog.Result.SENT else ActivityLog.Result.OK
                         else if (action && (it.content.firstOrNull() as? TextContent)?.text
                                 ?.contains("\"outcome\":\"not_sent\"") == true) outcome = ActivityLog.Result.DENIED
                     }
@@ -113,6 +120,10 @@ fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = Activit
                     result(buildJsonObject { put("errorCode", "request_failed") }, error = true)
                 } finally {
                     log.record(name, outcome)
+                    if (BuildConfig.DEBUG && BuildConfig.P11_FIXTURE_PRIVATE &&
+                        local == null && name in setOf("status", "screen", "type", "click")) {
+                        runCatching { android.util.Log.i("CoredoitRead", "${name}_${outcome.name}") }
+                    }
                 }
             }
         }
@@ -217,6 +228,6 @@ fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog = Activit
     mutation("click", "Click once using the latest snapshot. pending_approval requires local confirmation. Do not retry.")
     mutation("long_click", "Long press a node with long_click using the latest snapshot.")
     mutation("swipe", "Swipe once within a scrollable node, in the specified finger direction.", "direction")
-    mutation("type", "Replace an input's contents without submitting. pending_approval requires local confirmation. Do not retry.", "text")
+    mutation("type", "Enter text without submitting. pending_approval means check android_status.lastAction, never resend; read a new screen after sent. Only locally opted-in Keep test sessions paste into focused empty rows. sent and display are not persistence: close and reopen to verify saved edits. Do not retry.", "text")
     mutation("scroll", "Scroll a list once. pending_approval requires local confirmation.", "direction")
 }

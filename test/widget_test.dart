@@ -196,6 +196,41 @@ Future<void> tapText(WidgetTester tester, String text) async {
 }
 
 void main() {
+  testWidgets('standby is not an active grant and keeps emergency stop', (
+    tester,
+  ) async {
+    final api = FakeApi()..networkState = 'standby_connected';
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    expect(find.text('무선 승인 대기'), findsOneWidget);
+    expect(find.text('화면 접근 권한 없음'), findsOneWidget);
+    expect(find.text('토큰 보기'), findsNothing);
+    expect(find.text('외부 AI 연결'), findsNothing);
+    api.active = true;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.text('무선 연결 승인됨'), findsOneWidget);
+    expect(find.text('읽기 전용'), findsOneWidget);
+    api.active = false;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.text('무선 승인 대기'), findsOneWidget);
+    await tapText(tester, '무선 대기 및 세션 중지');
+    expect(api.networkState, 'idle');
+  });
+
+  testWidgets('standby selection requires local consent', (tester) async {
+    final api = FakeApi()..networkState = 'idle';
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Coredoit Fixture');
+    await tapText(tester, '무선 연결 대기 · 30분');
+    expect(find.text('무선 대기 시작'), findsOneWidget);
+    await tapText(tester, '취소');
+    expect(api.active, isFalse);
+    expect(api.networkState, 'idle');
+  });
+
   testWidgets(
     'preflight never publishes and browser approval needs confirmation and manual recheck',
     (tester) async {
@@ -479,6 +514,29 @@ void main() {
     expect(api.pairingAction, 'approved-second');
   });
 
+  for (final failure in {
+    'approval': '관리자 승인 대기',
+    'approval_timeout': '관리자 승인 시간 초과',
+    'login_timeout': '로그인 시간 초과',
+    'login_error': '로그인 미완료',
+    'https_error': 'HTTPS 연결 실패',
+  }.entries) {
+    testWidgets('Tailnet ${failure.key} hides pairing and allows cleanup', (
+      tester,
+    ) async {
+      final api = FakeApi()
+        ..active = true
+        ..networkState = failure.key;
+      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpAndSettle();
+      expect(find.text(failure.value), findsOneWidget);
+      expect(find.text(FakeApi.endpoint), findsNothing);
+      expect(find.text('브라우저에서 로그인'), findsNothing);
+      await tapText(tester, '연결 해제');
+      expect(api.networkState, 'idle');
+    });
+  }
+
   testWidgets('certificate check must succeed before pairing', (tester) async {
     final api = FakeApi()
       ..active = true
@@ -571,6 +629,8 @@ void main() {
     api.events = [
       '12:30:15 android_screen 성공',
       '12:30:14 android_click 거부',
+      '12:30:13 android_repeat 성공',
+      '12:30:13 android_type 전달 · 저장 미확인',
       '12:30:13 android_type 실패',
       '12:30:12 android_type 입력값 노출',
       '12:30:10 android_secret 성공',
@@ -581,6 +641,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('12:30:15 android_screen 성공'), findsOneWidget);
     expect(find.text('12:30:14 android_click 거부'), findsOneWidget);
+    expect(find.text('12:30:13 android_repeat 성공'), findsOneWidget);
+    expect(find.textContaining('저장 미확인'), findsOneWidget);
     expect(find.textContaining('입력값 노출'), findsNothing);
     expect(find.textContaining('android_secret'), findsNothing);
     expect(tester.getCenter(stop), initialPosition);

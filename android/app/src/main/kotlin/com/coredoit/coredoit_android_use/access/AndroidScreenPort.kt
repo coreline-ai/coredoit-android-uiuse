@@ -1,5 +1,7 @@
 package com.coredoit.coredoit_android_use.access
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -20,6 +22,7 @@ open class WindowPort(
     private val windowsProvider: () -> List<Window>,
     internal val target: String = "com.coredoit.fixture",
 ) : ScreenPort {
+    internal var pasteScope: KeepPasteScope? = null
     private companion object {
         private const val MAX_NODES = 256
         private const val MAX_DEPTH = 24
@@ -56,6 +59,12 @@ open class WindowPort(
             }
             val area = Rect().also(app::getBoundsInScreen)
             val masks = mutableListOf<Rect>()
+            val navigationTop = windows.filter {
+                it.type == Window.TYPE_SYSTEM && it.layer > app.layer && !it.isActive && !it.isFocused
+            }.map { Rect().also(it::getBoundsInScreen) }.singleOrNull {
+                it.left == area.left && it.right == area.right && it.bottom == area.bottom &&
+                    it.height() in 1..(area.height() / 10)
+            }?.top
             for (other in windows) {
                 if (other.id == app.id) continue
                 if (other.isActive || other.isFocused || other.type == Window.TYPE_SPLIT_SCREEN_DIVIDER) {
@@ -76,8 +85,8 @@ open class WindowPort(
                     area.width(), area.height(), rect.width(), rect.height(),
                     rect.left == area.left || rect.right == area.right
                 )
-                val ime = other.type == Window.TYPE_INPUT_METHOD && horizontal &&
-                    rect.bottom == area.bottom
+                val ime = other.type == Window.TYPE_INPUT_METHOD &&
+                    isDockedIme(area.width(), area.bottom, rect.width(), rect.bottom, navigationTop)
                 if (!bar && !handle && !ime) throw Refused("obscured_window")
                 masks.add(rect)
             }
@@ -197,6 +206,24 @@ open class WindowPort(
                     } finally {
                         changed()
                     }
+                } else if (command.action == "type" && pasteScope != null) {
+                    val clipboard = ControlService.instance?.getSystemService(ClipboardManager::class.java)
+                        ?: throw Refused("not_ready")
+                    if (!checkNotNull(pasteScope).claim(result, command, selected.isFocused))
+                        throw Refused("paste_scope_or_focus")
+                    if (!allowed()) throw Refused("unauthorized")
+                    // Never read a previous clip, select existing text, or retry a write.
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Coredoit test", command.value))
+                    if (!selected.refresh() || !selected.isFocused ||
+                        describe(selected, command.nodeId, focus) != nodes.single { it.id == command.nodeId } ||
+                        focus() != focus || start != revision || !allowed()) throw Refused("paste_cancelled")
+                    if (selected.actionList.none { it.id == Info.ACTION_PASTE })
+                        throw Refused("paste_unavailable")
+                    try {
+                        if (!selected.performAction(Info.ACTION_PASTE)) throw IllegalStateException()
+                    } finally {
+                        changed()
+                    }
                 } else {
                     dispatch(selected, command)
                 }
@@ -233,12 +260,23 @@ open class WindowPort(
         }
     }
 
-    override fun read(): Screen = inspect(null, null) { true }
+    override fun read(): Screen {
+        // Android 10 can retain a freeform window after a task enters fullscreen.
+        // Refresh only metadata, never retry a command or bypass the focus checks.
+        if (this is AndroidScreenPort && Build.VERSION.SDK_INT == 29) {
+            ControlService.refreshWindows(this)
+        }
+        return inspect(null, null) { true }
+    }
 
     override fun perform(expected: Screen, command: Command, allowed: () -> Boolean): Outcome =
         try {
             inspect(expected, command, allowed)
-            Outcome("sent")
+            Outcome("sent", inputMethod = when {
+                command.action != "type" -> null
+                pasteScope != null -> "paste"
+                else -> "set_text"
+            })
         } catch (refused: Refused) {
             Outcome("not_sent", refused.code)
         } catch (_: RuntimeException) {

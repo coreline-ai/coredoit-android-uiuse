@@ -7,7 +7,7 @@ enum class Feature { IMAGE, OCR, SWITCH, REPEAT, AI }
 
 /** The identity of the grant matters even if a new session selects the same apps. */
 class Grant(val apps: Set<String>, val features: Set<Feature>, val expiresAt: Long) {
-    init { require(apps.size in 1..3 && apps.none(String::isBlank)) }
+    init { require((apps.size in 1..3 || (apps.size == 4 && features == setOf(Feature.SWITCH))) && apps.none(String::isBlank)) }
     fun allows(current: Grant?, feature: Feature, pkg: String, now: Long) =
         this === current && now < expiresAt && feature in features && pkg in apps
 }

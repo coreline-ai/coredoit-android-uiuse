@@ -237,6 +237,11 @@ class _NetworkPanelState extends State<NetworkPanel> {
       'funnel_policy' => ('Funnel 권한 없음', rose),
       'certificate_error' => ('인증서 오류', rose),
       'login' => ('로그인 필요', accent),
+      'approval' => ('관리자 승인 대기', accent),
+      'approval_timeout' => ('관리자 승인 시간 초과', rose),
+      'login_timeout' => ('로그인 시간 초과', rose),
+      'login_error' => ('로그인 미완료', rose),
+      'https_error' => ('HTTPS 연결 실패', rose),
       'connected' => ('연결됨', mint),
       'error' => ('연결 오류', rose),
       _ => ('사용 불가', muted),
@@ -289,7 +294,7 @@ class _NetworkPanelState extends State<NetworkPanel> {
           ),
         if (state == 'login')
           Text(
-            '브라우저에서 Tailscale에 로그인한 뒤 이 화면으로 돌아오세요.',
+            '이 기기에서 열린 Tailscale 페이지에서 기기 등록까지 마치세요. 등록 대기는 최대 5분이며 세션 종료 시 중단됩니다.',
             style: label(13, color: muted),
           ),
         if (state == 'starting')
@@ -312,6 +317,26 @@ class _NetworkPanelState extends State<NetworkPanel> {
         if (state == 'funnel_policy')
           Text(
             'Tailscale 관리자에게 이 기기 하나에만 외부 연결(Funnel)을 허용해 달라고 요청하세요. 앱은 관리 설정을 자동 변경하지 않습니다. 승인 후 다시 연결하세요.',
+            style: label(13, color: rose),
+          ),
+        if (state == 'approval' || state == 'approval_timeout')
+          Text(
+            'Tailnet 관리자가 기기를 승인해야 합니다. 시간이 초과되면 승인 후 연결을 해제하고 다시 연결하세요.',
+            style: label(13, color: rose),
+          ),
+        if (state == 'login_timeout')
+          Text(
+            '등록 대기 시간이 끝났습니다. 연결을 해제하고 다시 연결해 주세요. 제어 세션은 연장되지 않습니다.',
+            style: label(13, color: rose),
+          ),
+        if (state == 'login_error')
+          Text(
+            '로그인이 완료되지 않았습니다. 연결 해제 후 다시 연결해 새 로그인 화면을 여세요.',
+            style: label(13, color: rose),
+          ),
+        if (state == 'https_error')
+          Text(
+            '사설망 HTTPS 주소 또는 수신기를 준비하지 못했습니다. Tailnet의 HTTPS 설정을 확인하세요.',
             style: label(13, color: rose),
           ),
         if (state == 'certificate_error')
@@ -574,6 +599,11 @@ class _NetworkPanelState extends State<NetworkPanel> {
                 'verifying',
                 'funnel_policy',
                 'certificate_error',
+                'approval',
+                'approval_timeout',
+                'login_timeout',
+                'login_error',
+                'https_error',
                 'error',
               }.contains(state))
                 Choice(

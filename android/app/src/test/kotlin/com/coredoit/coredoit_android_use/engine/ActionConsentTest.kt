@@ -25,6 +25,32 @@ class ActionConsentTest {
         engine.execute(Command(action, engine.screen().snapshotId, "a", value))
     private fun approve() = gate.decide(gate.pending()!!.id, true)!!
 
+    @Test fun fixtureSearchCannotProposeOutsideTheSelectedResources() {
+        val gate = ActionConsent({ now }, fixtureSearchOnly = true) { token }
+        gate.enable(true)
+        val pkg = "com.coredoit.fixture"
+        val node = screen.nodes.single().copy(resource = "$pkg:id/search_query")
+        val command = Command("type", "snap", "a", "부산")
+        fun blocked(n: Node, cmd: Command = command, target: String = pkg) {
+            assertEquals("outside_fixture_search", assertThrows(Refused::class.java) {
+                gate.propose(cmd, n, target, byteArrayOf())
+            }.code)
+            assertNull(gate.pending())
+        }
+        blocked(node, target = "com.example.other")
+        blocked(node.copy(resource = "$pkg:id/test_password"))
+        blocked(node.copy(resource = ""))
+        blocked(node, command.copy(value = "a\n부산"))
+        blocked(node, command.copy(action = "scroll", value = "forward"))
+        blocked(node.copy(resource = "$pkg:id/busan_row"), command.copy(action = "click", value = ""))
+        assertThrows(Refused::class.java) { gate.proposeLaunch(pkg) }
+        gate.propose(command, node, pkg, byteArrayOf())
+        assertTrue(gate.pending()!!.summary.contains("부산"))
+        now += 60_000
+        assertNull(gate.pending())
+        assertEquals("expired", gate.status())
+    }
+
     @Test fun oneApprovalOneDelivery() {
         assertEquals("read_only", request().errorCode)
         gate.enable(true)

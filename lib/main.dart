@@ -190,6 +190,55 @@ class _DashboardState extends State<_Dashboard> {
     });
   }
 
+  Future<void> _waitPrivate() async {
+    final app = _apps[_selected];
+    if (app == null || app.fixed || app.protectedApp || _busy) return;
+    final control = _control;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('무선 연결 요청을 받을까요?'),
+        scrollable: true,
+        content: Text(
+          '${app.label} · ${app.packageName}\n'
+          '${control ? "화면 읽기 및 제어" : "화면 읽기만"}\n\n'
+          '사설망에서 30분간 요청을 받습니다. 번호를 승인해야만 선택한 앱의 화면을 읽을 수 있습니다. '
+          '${control ? "제어 승인 시 클릭과 입력으로 실제 작업이 실행될 수 있습니다. " : ""}'
+          '권한은 승인마다 최대 10분이며 대기 종료 시 함께 만료됩니다. 화면을 끄거나 중지하면 즉시 종료됩니다.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('취소'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('무선 대기 시작'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        !_visible ||
+        accepted != true ||
+        _busy ||
+        _selected != app.packageName ||
+        _control != control ||
+        _state?.networkState != 'idle' ||
+        _state?.active != false ||
+        _state?.connected != true) {
+      return;
+    }
+    await _act(() async {
+      await localChannel.invokeMethod<void>('waitPrivate', {
+        'target': app.packageName,
+        'control': control,
+      });
+      _control = false;
+      _selected = null;
+    });
+  }
+
   Future<void> _start() async {
     final app = _apps[_selected];
     if (app == null || app.fixed || app.protectedApp || _busy) return;
@@ -254,7 +303,101 @@ class _DashboardState extends State<_Dashboard> {
   Widget build(BuildContext context) {
     final active = _state?.active == true;
     final connected = _state?.connected == true;
-    final enabled = !_busy && !active;
+    final network = _state?.networkState ?? '';
+    final standby = network.startsWith('standby_');
+    final enabled = !_busy && !active && !standby;
+    if (standby) {
+      final group = network.startsWith('standby_group_');
+      final state = network.substring(
+        group ? 'standby_group_'.length : 'standby_'.length,
+      );
+      final title = switch (state) {
+        'connected' => active ? '무선 연결 승인됨' : '무선 승인 대기',
+        'starting' => '사설망 연결 중',
+        'verifying' => '인증서 확인 중',
+        'login' => 'Tailscale 로그인 필요',
+        'approval' => '관리자 승인 대기',
+        'approval_timeout' => '관리자 승인 시간 초과',
+        'login_timeout' => '로그인 시간 초과',
+        'certificate_error' => '인증서 오류',
+        'https_error' => 'HTTPS 연결 실패',
+        _ => '연결 실패 · 중지 후 다시 시작하세요',
+      };
+      return Scaffold(
+        appBar: AppBar(title: const Text('Coredoit Android Use')),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              Panel(
+                title,
+                Icons.wifi,
+                children: [
+                  Text(_state!.target ?? '', style: label(15)),
+                  Text(
+                    active
+                        ? (_state!.control ? '화면 읽기 및 제어' : '읽기 전용')
+                        : '화면 접근 권한 없음',
+                    style: label(15, color: mint),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    group
+                        ? 'Files · 캘린더 · 계산기 · 시계 전환 허용. 대기 시작부터 최대 10분이며 화면을 끄면 종료됩니다.'
+                        : '대기 시작부터 최대 30분 · 번호 승인마다 최대 10분. 화면을 끄면 대기와 권한이 모두 종료됩니다.',
+                    style: label(14),
+                  ),
+                  Text(
+                    '다른 앱을 사용하는 중에는 연결 요청 알림을 눌러 관리 화면을 여세요. 두 기기의 번호가 같을 때만 승인하세요.',
+                    style: label(14),
+                  ),
+                  if (active)
+                    Choice(
+                      '접근 권한만 철회',
+                      Icons.link_off,
+                      onPressed: _busy
+                          ? null
+                          : () => _act(() async {
+                              await localChannel.invokeMethod<void>(
+                                'revokePrivate',
+                              );
+                            }),
+                    ),
+                  if (state == 'login')
+                    Choice(
+                      '브라우저에서 로그인',
+                      Icons.open_in_new,
+                      onPressed: _busy
+                          ? null
+                          : () => _act(widget.api.openNetworkLogin),
+                    ),
+                  if (_error != null)
+                    Text(_error!, style: label(14, color: rose)),
+                ],
+              ),
+              const SizedBox(height: 16),
+              _RecentActivity(_state!.events ?? const []),
+            ],
+          ),
+        ),
+        bottomNavigationBar: SafeArea(
+          minimum: const EdgeInsets.all(16),
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: rose,
+              foregroundColor: canvas,
+            ),
+            onPressed: _busy
+                ? null
+                : () => _act(() async {
+                    await widget.api.stopSession();
+                  }),
+            icon: const Icon(Icons.stop_circle_outlined),
+            label: const Text('무선 대기 및 세션 중지'),
+          ),
+        ),
+      );
+    }
     final status = _loading
         ? '확인 중'
         : _state == null
@@ -434,6 +577,12 @@ class _DashboardState extends State<_Dashboard> {
         ),
         if (!active) ...[
           const SizedBox(height: 6),
+          if (network == 'idle')
+            Choice(
+              '무선 연결 대기 · 30분',
+              Icons.wifi,
+              onPressed: canStart ? _waitPrivate : null,
+            ),
           Choice(
             '세션 시작',
             Icons.play_arrow_rounded,
@@ -622,8 +771,8 @@ class _RecentActivity extends StatelessWidget {
   // Ignore any line containing unexpected data, including arguments or an app ID.
   static final _allowed = RegExp(
     r'^([01]\d|2[0-3]):[0-5]\d:[0-5]\d\s+'
-    r'android_(status|list_apps|open_app|home|back|find|screen|wait|click|type|scroll|long_click|swipe)\s+'
-    r'(성공|거부|실패)$',
+    r'android_(status|list_apps|open_app|home|back|find|screen|wait|click|type|scroll|long_click|swipe|screenshot|ocr|switch_app|repeat|ai)\s+'
+    r'(성공|거부|실패|승인 대기|전달 · 저장 미확인)$',
   );
 
   @override

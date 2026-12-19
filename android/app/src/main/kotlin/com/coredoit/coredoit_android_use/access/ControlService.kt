@@ -30,6 +30,11 @@ class ControlService : AccessibilityService() {
             }
         }
 
+        @Synchronized
+        internal fun refreshWindows(port: AndroidScreenPort) {
+            if (boundPort === port) active?.updateFilter()
+        }
+
         val connected: Boolean get() = active != null
         internal val instance: ControlService? get() = active
 

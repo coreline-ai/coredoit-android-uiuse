@@ -1,6 +1,7 @@
 package com.coredoit.coredoit_android_use.network
 
 import java.io.File
+import com.coredoit.coredoit_android_use.BuildConfig
 import java.net.URI
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -25,7 +26,14 @@ internal class Tailnet(private val binary: File, private val directory: File) {
     data class View(val state: String, val url: String? = null)
     private val idle = View(if (binary.isFile && binary.canExecute()) "idle" else "unavailable")
     @Volatile var view = idle
-        private set
+        private set(value) {
+            field = value
+            // Only locally defined state names. Never log URL, protocol line or credentials.
+            if (com.coredoit.coredoit_android_use.BuildConfig.DEBUG &&
+                com.coredoit.coredoit_android_use.BuildConfig.P11_FIXTURE_PRIVATE) {
+                android.util.Log.i("CoredoitNet", value.state)
+            }
+        }
     // DNS progress must not replace View: its identity binds the OAuth grant.
     @Volatile var dnsState: String? = null
         private set
@@ -108,7 +116,12 @@ internal class Tailnet(private val binary: File, private val directory: File) {
         check(directory.isDirectory || directory.mkdir())
         android.system.Os.chmod(directory.path, 448) // 0700, under noBackupFilesDir
         resetCheck()
-        val process = builder(if (publicMode) "--funnel" else "--connect").start()
+        val mode = when {
+            !publicMode -> "--connect"
+            BuildConfig.DEBUG && BuildConfig.P11_FIXTURE_PRIVATE -> "--fixture-oauth"
+            else -> "--funnel"
+        }
+        val process = builder(mode).start()
         isPublic = publicMode
         child = process
         view = View("starting")
@@ -147,13 +160,25 @@ internal class Tailnet(private val binary: File, private val directory: File) {
                 login = url
                 view = View("setup")
             }
+            line == "APPROVAL" -> {
+                login = null
+                view = View("approval")
+            }
             line == "VERIFYING" -> {
                 login = null
                 view = View("verifying")
             }
-            line == "ERROR certificate" || line == "ERROR funnel_policy" -> {
+            line.startsWith("ERROR ") -> {
                 stop()
-                view = View(if (line == "ERROR funnel_policy") "funnel_policy" else "certificate_error")
+                view = View(when (line) {
+                    "ERROR approval_timeout" -> "approval_timeout"
+                    "ERROR login_timeout" -> "login_timeout"
+                    "ERROR login" -> "login_error"
+                    "ERROR https" -> "https_error"
+                    "ERROR funnel_policy" -> "funnel_policy"
+                    "ERROR certificate" -> "certificate_error"
+                    else -> "error"
+                })
                 return false
             }
             line.startsWith("READY ") && TailnetUrl.endpoint(url) -> {

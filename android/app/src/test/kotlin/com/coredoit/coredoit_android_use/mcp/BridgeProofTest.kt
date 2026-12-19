@@ -13,10 +13,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BridgeProofTest {
+    private val testPort = testPort()
     private val enabled = AtomicBoolean(true)
     private val proof = BridgeProof(enabled::get)
     private val encoder = Base64.getUrlEncoder().withoutPadding()
-    private val host = "127.0.0.1:8787"
+    private val host = "127.0.0.1:$testPort"
     private fun challenge() = encoder.encodeToString(ByteArray(32).also(SecureRandom()::nextBytes))
 
     private fun withServer(body: () -> Unit) {
@@ -27,7 +28,7 @@ class BridgeProofTest {
             override fun awaitChange(revision: Long, timeoutMs: Long) = error("Unexpected wait")
         }
         val server = LocalMcpServer(ControlEngine(blocked, { false }, { false }), proof = proof)
-        server.start { it == "Bearer test-client" }
+        server.startOn(testPort) { it == "Bearer test-client" }
         try {
             body()
         } finally {
@@ -43,7 +44,7 @@ class BridgeProofTest {
         getOutputStream().write(request.toByteArray(Charsets.US_ASCII))
     }
 
-    private fun status(request: String) = Socket("127.0.0.1", 8787).use { socket ->
+    private fun status(request: String) = Socket("127.0.0.1", testPort).use { socket ->
         socket.send(request)
         socket.getInputStream().bufferedReader().readLine().split(' ')[1].toInt()
     }
@@ -54,7 +55,7 @@ class BridgeProofTest {
         assertEquals(32, key.size)
         val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }
         val expected = encoder.encodeToString(mac.doFinal(nonce.toByteArray(Charsets.US_ASCII)))
-        Socket("127.0.0.1", 8787).use { socket ->
+        Socket("127.0.0.1", testPort).use { socket ->
             socket.send(request(nonce))
             val input = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
             assertTrue(input.readLine().startsWith("HTTP/1.1 200"))
@@ -75,7 +76,7 @@ class BridgeProofTest {
 
     @Test fun rejectsNoncanonicalAndDisabledRequests() = withServer {
         val nonce = challenge()
-        assertEquals(404, status(request(nonce, "Host: localhost:8787")))
+        assertEquals(404, status(request(nonce, "Host: localhost:$testPort")))
         assertEquals(404, status(request(nonce, "Host: $host\r\nOrigin: http://$host")))
         assertEquals(404, status(request(nonce, method = "POST")))
         assertEquals(404, status(request(nonce + "=")))

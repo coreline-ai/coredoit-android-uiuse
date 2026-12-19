@@ -168,6 +168,26 @@ class ControlEngine(
         if (home) this.home() else back()
     }
 
+    // A readback may confirm visible text, never that the app committed it.
+    // A failed observation must not turn a dispatched edit into a retryable failure.
+    private fun perform(frame: Screen, command: Command, allowed: () -> Boolean): Outcome {
+        val outcome = port.perform(frame, command, allowed)
+        if (command.action != "type" || outcome.outcome != "sent") return outcome
+        val observation = try {
+            val before = frame.nodes.single { it.id == command.nodeId }
+            val after = if (allowed() && command.value.length < 256) read() else null
+            val field = after?.nodes?.singleOrNull { it.id == before.id && it.resource == before.resource &&
+                "type" in it.actions }
+            when {
+                after == null || after.windowId != frame.windowId || after.truncated ||
+                    field == null || !allowed() -> "unavailable"
+                field.text == command.value -> "matched"
+                else -> "different"
+            }
+        } catch (_: Exception) { "unavailable" }
+        return outcome.copy(display = observation)
+    }
+
     fun execute(command: Command): Outcome = try {
         exclusive {
             checkRead()
@@ -193,7 +213,7 @@ class ControlEngine(
             val allowed = { canRead() && canControl() && !Thread.currentThread().isInterrupted }
             if (!allowed()) throw Refused("cancelled")
             try {
-                port.perform(expected, command, allowed)
+                perform(expected, command, allowed)
             } catch (e: Refused) {
                 throw e
             } catch (_: Exception) {
@@ -229,7 +249,7 @@ class ControlEngine(
                         throw Refused("stale_snapshot")
                     if (!allowed()) throw Refused("cancelled")
                     latest = null
-                    port.perform(now, item.command, allowed)
+                    perform(now, item.command, allowed)
                 }
                 if (result != null) return result
                 Thread.sleep(150)

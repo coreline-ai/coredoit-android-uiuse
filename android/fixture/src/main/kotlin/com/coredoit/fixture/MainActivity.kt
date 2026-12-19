@@ -56,7 +56,7 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(outState)
     }
 
-    @Deprecated("For API 30–32")
+    @Deprecated("For API 29–32")
     override fun onBackPressed() = goBack()
 
     private fun goBack() {
@@ -98,7 +98,10 @@ class MainActivity : Activity() {
     private fun page(content: LinearLayout) = ScrollView(this).apply {
         id = R.id.result_scroll
         setBackgroundColor(canvas)
-        setOnApplyWindowInsetsListener { _, insets ->
+        if (Build.VERSION.SDK_INT < 30) {
+            // Android 10 uses the system-fitted content area.
+            setPadding(dp(18), dp(20), dp(18), dp(20))
+        } else setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or
                 WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
             setPadding(dp(18) + bars.left, dp(20) + bars.top,
@@ -179,7 +182,12 @@ class MainActivity : Activity() {
 
     private fun showDetail(entry: Entry) {
         detail = true
-        window.insetsController?.hide(WindowInsets.Type.ime())
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.hide(WindowInsets.Type.ime())
+        } else {
+            getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                ?.hideSoftInputFromWindow(window.decorView.windowToken, 0)
+        }
         val content = column()
         content.row(label("COREDOIT   /   FIXTURE", 13f, accent))
         content.row(label(entry.label, 24f))

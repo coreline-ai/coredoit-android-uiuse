@@ -8,6 +8,7 @@ import com.coredoit.coredoit_android_use.verifySearch
 import com.coredoit.coredoit_android_use.mcp.LoopbackClient
 import org.junit.Test
 import org.junit.Assume.assumeTrue
+import kotlinx.serialization.json.*
 
 /** Keep the actual service process alive by running in the separate fixture APK. */
 class LiveServiceTest {
@@ -90,6 +91,16 @@ class LiveServiceTest {
             ui.waitForIdle(550, 6000)
         }
         dashboard()
+        fun closeRepeatDialog() {
+            if (find("아래로 스크롤") != null && find("앱 열고 시작") != null) press("닫기")
+        }
+        if (InstrumentationRegistry.getArguments().getString("switchFixture") == "once") {
+            closeRepeatDialog()
+            if (find("세션 중지") != null) {
+                check(seek("com.coredoit.fixture")?.let { "com.coredoit.fixture" in title(it).lines() } == true)
+                press("세션 중지")
+            }
+        }
         if (checkOnly) {
             val deadline = android.os.SystemClock.elapsedRealtime() + 15_000
             while (find("중지됨") == null && find("세션 중지") == null &&
@@ -114,6 +125,78 @@ class LiveServiceTest {
         val readyBy = android.os.SystemClock.elapsedRealtime() + 12_000L
         while (find("접근성 서비스 연결됨") == null && android.os.SystemClock.elapsedRealtime() < readyBy) Thread.sleep(300)
         check(seek("접근성 서비스 연결됨") != null) { "Service disconnected" }
+        if (InstrumentationRegistry.getArguments().getString("switchFixture") == "once") {
+            check(android.os.Build.MODEL == "Lenovo TB-J606F" && !verifyHttps && !usb)
+            val first = "com.coredoit.fixture"
+            val second = "$first.other"
+            check(seek("중지됨") != null)
+            if (seek(first)?.isChecked != true) press(first)
+            check(seek(first)?.let { it.isChecked && first in title(it).lines() } == true)
+            if (seek("화면 제어 허용")?.isChecked != true) press("화면 제어 허용")
+            press("로컬 고급 세션 시작")
+            press("기기에서 스크롤 반복 실행")
+            press("추가 앱 선택")
+            check(seek(second)?.let { second in title(it).lines() } == true)
+            press(second)
+            check(seek("추가 앱 선택 (1/2)") != null)
+            try {
+                press("이번 세션 허용")
+                press("토큰 보기")
+                val key = nodes().map(::title).single { it.matches(Regex("[A-Za-z0-9_-]{22}")) }
+                press("토큰 숨기기")
+                val client = LoopbackClient { key }
+                client.rpc("initialize", """{"protocolVersion":"2025-11-25","clientInfo":{"name":"p11","version":"1"},"capabilities":{}}""")
+                client.rpc("notifications/initialized","{}",202)
+                val tools = client.rpc("tools/list","{}").getValue("tools").jsonArray
+                check(tools.size == 14 && tools.any { it.jsonObject["name"] == JsonPrimitive("android_switch_app") })
+                val apps = client.call("list_apps").getValue("apps").jsonArray
+                check(apps.map { it.jsonObject.getValue("package").jsonPrimitive.content }.toSet() == setOf(first, second))
+                check(client.call("switch_app", """{"package":"unapproved.invalid"}""")["errorCode"] == JsonPrimitive("blocked_app"))
+                var previous: JsonElement? = null
+                for (pkg in listOf(second, first)) {
+                    val result = client.call("switch_app", """{"package":"$pkg"}""")
+                    check(result["outcome"] == JsonPrimitive("sent")) { "switch failed: " + result["errorCode"] }
+                    ui.waitForIdle(500, 4000)
+                    val screen = client.call("screen")
+                    check(screen["package"] == JsonPrimitive(pkg))
+                    if (previous != null) {
+                        val stale = client.call("back", """{"snapshotId":$previous}""")
+                        check(stale["errorCode"] == JsonPrimitive("stale_snapshot"))
+                    }
+                    previous = screen.getValue("snapshotId")
+                }
+                val initial = client.call("screen")
+                val input = initial.getValue("nodes").jsonArray.singleOrNull {
+                    JsonPrimitive("type") in it.jsonObject.getValue("actions").jsonArray
+                }?.jsonObject ?: error("Missing fixture input")
+                val typed = client.call("type", buildJsonObject {
+                    put("snapshotId", initial.getValue("snapshotId"))
+                    put("nodeId", input.getValue("id"))
+                    put("text", "바다")
+                }.toString())
+                check(typed["outcome"] == JsonPrimitive("sent"))
+                ui.waitForIdle(600, 5000)
+                val before = client.call("screen").getValue("nodes")
+                dashboard()
+                press("스크롤 반복 실행")
+                val slider = nodes().singleOrNull { it.rangeInfo != null || it.className == "android.widget.SeekBar" }
+                    ?: error("Missing repeat slider")
+                check(slider.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))
+                Thread.sleep(450)
+                check(find("2회 실행") != null)
+                press("앱 열고 시작")
+                Thread.sleep(3500)
+                val after = client.call("screen")
+                check(after["package"] == JsonPrimitive(first) && before != after.getValue("nodes"))
+                dashboard()
+                check(seek("android_repeat 성공") != null) { "Repeat did not complete" }
+            } finally {
+                dashboard()
+                closeRepeatDialog()
+                if (seek("세션 중지") != null) press("세션 중지")
+            }
+            return
+        }
         if (verifyHttps) {
             check(seek("중지됨") != null) { "Session already active" }
             if (seek("com.coredoit.fixture")?.isChecked != true) press("com.coredoit.fixture")

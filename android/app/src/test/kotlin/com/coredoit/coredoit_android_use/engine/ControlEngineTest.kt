@@ -59,6 +59,17 @@ class ControlEngineTest {
         assertEquals(0, submitted)
     }
 
+    @Test fun editReadbackIsNotPersistenceAndNeverReplays() {
+        assertEquals("matched", engine.execute(command("type", "바다")).display)
+        assertEquals("different", engine.execute(command("type", "서울")).display)
+        assertEquals("unavailable", engine.execute(command("type", "A".repeat(256))).display)
+        beforeDispatch = { frame = frame.copy(windowId = 9) }
+        val sent = engine.execute(command("type", "바다"))
+        assertEquals("sent", sent.outcome)
+        assertEquals("unavailable", sent.display)
+        assertEquals(4, submitted)
+    }
+
     @Test fun typeAndScroll() {
         assertEquals("sent", engine.execute(command("type", "바다")).outcome)
         assertEquals("sent", engine.execute(command("scroll", "forward")).outcome)

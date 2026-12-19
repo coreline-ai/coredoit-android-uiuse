@@ -12,7 +12,7 @@ import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 
-data class Pending(val id: String, val name: String)
+data class Pending(val id: String, val name: String, val requestsActions: Boolean = false)
 
 private data class Client(val id: String, val name: String, val redirect: String)
 enum class Provider(val label: String) { GEMINI("Gemini"), GROK("Grok") }
@@ -74,13 +74,17 @@ private fun page(content: String, status: Int = 200, cookie: String? = null, pol
 class OAuthService(
     val issuer: String,
     staticClients: List<StaticClient>,
+    private val fixtureOnly: Boolean = false,
+    private val fixtureSearch: Boolean = false,
     private val active: () -> Boolean,
 ) {
-    constructor(issuer: String, active: () -> Boolean) : this(issuer, emptyList(), active)
+    constructor(issuer: String, active: () -> Boolean) : this(issuer, emptyList(), active = active)
 
     internal var metadata = ChatGptMetadata()
-    private val clients = knownClients + staticClients.map { Client(it.clientId, it.provider.label, it.redirectUri) }
+    private val clients = if (fixtureOnly) knownClients.filter { it.redirect == CHATGPT_CALLBACK }
+        else knownClients + staticClients.map { Client(it.clientId, it.provider.label, it.redirectUri) }
     init {
+        require(!fixtureSearch || fixtureOnly)
         require(clients.distinctBy { it.id }.size == clients.size)
         require(staticClients.distinctBy { it.provider }.size == staticClients.size)
         require(staticClients.none { c -> knownClients.any { it.redirect == c.redirectUri } })
@@ -90,6 +94,10 @@ class OAuthService(
     }
 
     internal var clock: () -> Long = { System.nanoTime() / 1_000_000L }
+    // Closed vocabulary: credentials, request strings and screen contents cannot enter diagnostics.
+    internal enum class Event { FORM, CODE_READY, PAIRED, APPROVED, REDIRECT, TOKEN, AUTHENTICATED, REVOKED,
+        AUTHORIZE_REJECTED, EXCHANGE_REJECTED }
+    internal var observe: (Event) -> Unit = {}
     private val host = requireNotNull(URI(issuer).host)
     init { require(issuer == "https://$host") }
     private val resource = "$issuer/mcp"
@@ -139,6 +147,7 @@ class OAuthService(
         pendingFlow = null
         grant = null
         clearAccess()
+        observe(Event.CODE_READY)
         return code
     }
 
@@ -146,13 +155,14 @@ class OAuthService(
         if (!live() || approved) return null
         return pendingFlow?.let {
             val suffix = if (it.scope == BOTH) " · 화면 읽기 및 동작 요청 (매번 승인 필요)" else ""
-            Pending(it.id, it.client.name + suffix)
+            Pending(it.id, it.client.name + suffix, it.scope == BOTH)
         }
     }
 
     @Synchronized fun approve(id: String): Boolean {
         if (pending()?.id != id) return false
         approved = true
+        observe(Event.APPROVED)
         return true
     }
 
@@ -162,7 +172,9 @@ class OAuthService(
 
     @Synchronized fun authorize(header: String?): Boolean {
         if (!live() || header == null || !header.startsWith("Bearer ", ignoreCase = true) || header.length != 54) return false
-        return matches(header.substring(7), bearer ?: return false)
+        return matches(header.substring(7), bearer ?: return false).also {
+            if (it) observe(Event.AUTHENTICATED)
+        }
     }
 
     @Synchronized fun close() {
@@ -172,6 +184,7 @@ class OAuthService(
 
     /** Phone-side disconnect also cancels grants which have not yet yielded a token. */
     @Synchronized fun revokeClient() {
+        if (bearer != null) observe(Event.REVOKED)
         pairing = null
         deadline = 0L
         remaining = 0
@@ -198,6 +211,7 @@ class OAuthService(
 
     private fun begin(p: Parameters, cookie: String?): Reply {
         val scope = scopeFor(p["scope"]) ?: return failure("invalid_scope")
+        if (fixtureOnly && !fixtureSearch && scope != SCOPE) return failure("invalid_scope")
         val state = p["state"] ?: return failure()
         val challenge = p["code_challenge"] ?: return failure()
         val client = clientFor(p) ?: return failure()
@@ -218,8 +232,11 @@ class OAuthService(
     }
 
     private fun codePage(flow: Flow, invalid: Boolean = false): Reply {
+        if (!invalid) observe(Event.FORM)
         val client = flow.client
-        val permission = if (flow.scope == BOTH) "선택한 앱 화면 읽기 및 동작 요청. 동작은 기기에서 매번 승인해야 합니다." else "선택한 앱 화면 읽기 전용"
+        val permission = if (fixtureSearch && flow.scope == BOTH)
+            "Fixture 화면 읽기 및 검색 입력·클릭 요청 (동작마다 기기 승인 필요)"
+        else if (flow.scope == BOTH) "선택한 앱 화면 읽기 및 동작 요청. 동작은 기기에서 매번 승인해야 합니다." else "선택한 앱 화면 읽기 전용"
         val warning = if (invalid) """<p role="alert">코드가 일치하지 않습니다. 남은 입력 기회는 ${remaining}회입니다.</p>""" else ""
         return page("""<h2>${client.name} 연결</h2><p>$permission</p>
             <p>직접 요청한 연결인지 확인하고 Coredoit 앱에서 발급한 6자리 코드를 입력하세요.</p>$warning
@@ -245,6 +262,7 @@ class OAuthService(
         forms.clear()
         approved = false
         pendingFlow = flow.copy(until = clock() + 180_000L)
+        observe(Event.PAIRED)
         return poll(cookie)
     }
 
@@ -257,6 +275,7 @@ class OAuthService(
         grant = Grant(flow.client, flow.scope, hash(code), flow.challenge, clock() + 60_000L)
         val state = URLEncoder.encode(flow.state, "UTF-8")
         val iss = URLEncoder.encode(issuer, "UTF-8")
+        observe(Event.REDIRECT)
         return Reply("", 302, location = "${flow.client.redirect}?code=$code&state=$state&iss=$iss")
     }
 
@@ -277,6 +296,7 @@ class OAuthService(
         bearerClient = current.client
         bearer = hash(token)
         bearerUntil = clock() + 600_000L
+        observe(Event.TOKEN)
         return json(buildJsonObject {
             put("access_token", token)
             put("token_type", "Bearer")
@@ -302,7 +322,7 @@ class OAuthService(
                 json(buildJsonObject {
                     put("resource", resource)
                     putJsonArray("authorization_servers") { add(issuer) }
-                    putJsonArray("scopes_supported") { add(SCOPE); add(REQUEST) }
+                    putJsonArray("scopes_supported") { add(SCOPE); if (!fixtureOnly || fixtureSearch) add(REQUEST) }
                     putJsonArray("bearer_methods_supported") { add("header") }
                 })
             "/.well-known/oauth-authorization-server" -> json(buildJsonObject {
@@ -313,7 +333,7 @@ class OAuthService(
                 put("token_endpoint", "$issuer/oauth/token")
                 put("revocation_endpoint", "$issuer/oauth/revoke")
                 putJsonArray("revocation_endpoint_auth_methods_supported") { add("none") }
-                putJsonArray("scopes_supported") { add(SCOPE); add(REQUEST) }
+                putJsonArray("scopes_supported") { add(SCOPE); if (!fixtureOnly || fixtureSearch) add(REQUEST) }
                 putJsonArray("response_types_supported") { add("code") }
                 putJsonArray("response_modes_supported") { add("query") }
                 putJsonArray("grant_types_supported") { add("authorization_code") }
@@ -365,10 +385,17 @@ class OAuthService(
         } catch (_: Exception) {
             failure()
         }
+        if (reply.status >= 400) when (path) {
+            "/oauth/authorize" -> observe(Event.AUTHORIZE_REJECTED)
+            "/oauth/token" -> observe(Event.EXCHANGE_REJECTED)
+        }
         val h = call.response.headers
         h.append("Cache-Control", "no-store")
         h.append("Content-Security-Policy", "default-src 'none'; style-src 'sha256-$styleDigest'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-        h.append("Referrer-Policy", "no-referrer")
+        // Chromium can send Origin: null on form POST with no-referrer. Keep
+        // exact issuer checks, and never send the OAuth path or query as Referer.
+        val pairingForm = path == "/oauth/authorize" && reply.cookie != null
+        h.append("Referrer-Policy", if (pairingForm) "strict-origin" else "no-referrer")
         reply.cookie?.let { h.append("Set-Cookie", "$COOKIE=$it; Path=/; Max-Age=360; Secure; HttpOnly; SameSite=Strict") }
         reply.location?.let { h.append("Location", it) }
         val type = if (reply.json) ContentType.Application.Json else ContentType.Text.Html

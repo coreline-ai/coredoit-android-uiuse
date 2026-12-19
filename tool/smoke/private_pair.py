@@ -3,6 +3,7 @@ import http.client
 import re
 import ssl
 from mcp_smoke import Client
+from usb_session import ApprovalFailure
 
 
 def pair(client, show_number):
@@ -16,18 +17,31 @@ def pair(client, show_number):
             connection.request("POST", "/pair", b"", {"X-Coredoit-Pair": value})
             with connection.getresponse() as response:
                 if response.status != 200:
-                    raise PermissionError(f"Private pairing HTTP {response.status}")
+                    code = {429: "private_busy", 502: "private_relay"}.get(
+                        response.status, "private_challenge" if value == "begin" else "private_grant")
+                    raise ApprovalFailure(code)
                 return response.read(80).decode("ascii").strip()
+        except ApprovalFailure:
+            raise
+        except ssl.SSLError:
+            raise ApprovalFailure("private_tls") from None
+        except (OSError, http.client.HTTPException):
+            raise ApprovalFailure("private_transport") from None
+        except UnicodeError:
+            raise ApprovalFailure("invalid_response") from None
         finally:
             connection.close()
 
     start = re.fullmatch(r"([A-Za-z0-9_-]{43}) ([0-9]{6})", post("begin"))
     if not start:
-        raise ValueError("Invalid pairing challenge")
-    show_number(start[2])
+        raise ApprovalFailure("invalid_response")
+    try:
+        show_number(start[2])
+    except OSError:
+        raise ApprovalFailure("private_notice") from None
     token = post(start[1])
     if not re.fullmatch(r"[A-Za-z0-9_-]{22}", token):
-        raise PermissionError("Invalid grant")
+        raise ApprovalFailure("invalid_response")
     client.headers["Authorization"] = "Bearer " + token
 
 

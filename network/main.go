@@ -63,7 +63,7 @@ func main() {
 
 func run(args []string) string {
 	bridge := len(args) == 1 && args[0] == "--bridge-test"
-	if !bridge && !(len(args) == 2 && (args[0] == "--connect" || args[0] == "--funnel")) {
+	if !bridge && !(len(args) == 2 && (args[0] == "--connect" || args[0] == "--funnel" || args[0] == "--fixture-oauth")) {
 		return "args"
 	}
 	key, err := readKey(os.Stdin)
@@ -85,7 +85,7 @@ func run(args []string) string {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { io.Copy(io.Discard, os.Stdin); cancel() }()
-	return serve(ctx, args[1], key, args[0] == "--funnel")
+	return serve(ctx, args[1], key, args[0] != "--connect", args[0] == "--fixture-oauth")
 }
 
 func privateState(dir string) bool {
@@ -114,7 +114,17 @@ func validSetup(raw string) bool { return setupURL.MatchString(raw) }
 
 var validHost = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$`)
 
-func serve(ctx context.Context, dir string, key []byte, public bool) string {
+func registrationFailure(err error, state string) string {
+	if err != context.DeadlineExceeded {
+		return "login"
+	}
+	if state == "NeedsMachineAuth" {
+		return "approval_timeout"
+	}
+	return "login_timeout"
+}
+
+func serve(ctx context.Context, dir string, key []byte, public, fixtureOAuth bool) string {
 	discard := func(string, ...any) {}
 	storage, err := openState(dir)
 	if err != nil {
@@ -127,28 +137,45 @@ func serve(ctx context.Context, dir string, key []byte, public bool) string {
 	}
 	defer node.Close()
 	login, stop := context.WithTimeout(ctx, 5*time.Minute)
-	defer stop()
-	prev := ""
+	defer func() { stop() }()
+	prev, backend := "", ""
+	extended := false
 	for {
 		status, err := lc.StatusWithoutPeers(login)
 		if err != nil {
-			return "login"
+			return registrationFailure(login.Err(), backend)
 		}
+		if backend != status.BackendState && status.BackendState == "NeedsMachineAuth" {
+			fmt.Println("APPROVAL")
+			prev = ""
+		}
+		backend = status.BackendState
 		if status.BackendState == "Running" {
 			break
 		}
-		if raw := status.AuthURL; raw != "" && raw != prev {
+		if raw := status.AuthURL; backend != "NeedsMachineAuth" && raw != "" && raw != prev {
 			if !validAuth(raw) {
 				return "login"
+			}
+			// One private registration window from the first usable URL.
+			// URL rotation cannot renew it; parent closure still cancels immediately.
+			if !public && !extended {
+				stop()
+				login, stop = context.WithTimeout(ctx, 5*time.Minute)
+				extended = true
 			}
 			fmt.Println("AUTH", raw)
 			prev = raw
 		}
 		select {
 		case <-login.Done():
-			return "login"
+			return registrationFailure(login.Err(), backend)
 		case <-time.After(time.Second):
 		}
+	}
+	if !public {
+		stop()
+		login, stop = context.WithTimeout(ctx, 30*time.Second)
 	}
 	st, err := node.Up(login)
 	if err != nil || st == nil || st.CurrentTailnet == nil {
@@ -209,7 +236,11 @@ func serve(ctx context.Context, dir string, key []byte, public bool) string {
 	go func() {
 		var listener net.Listener
 		var err error
-		if public {
+		if public && fixtureOAuth {
+			// A browser on the same tailnet resolves the issuer via MagicDNS.
+			// Use the very same OAuth-only handler, never the private /pair API.
+			listener, err = node.ListenFunnel("tcp", ":443")
+		} else if public {
 			listener, err = node.ListenFunnel("tcp", ":443", tsnet.FunnelOnly())
 		} else {
 			listener, err = node.ListenTLS("tcp", ":443")

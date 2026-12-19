@@ -1,6 +1,8 @@
 # Android MCP 검증 클라이언트
 
-실기기는 아이뮤즈 뮤패드 K8(IM-H842)만 사용한다. 삼성폰은 사용하지 않는다. 현재 Mac에서 태블릿은 기본 포트 대신 전용 ADB 포트 5041에 연결되어 있다. 아래 명령은 매번 해당 포트에서 태블릿의 모델명과 전송 ID를 확인하고 일치하지 않으면 중단한다.
+사용자가 지정한 태블릿만 사용한다. 삼성폰은 사용하지 않는다. 신규 Lenovo P11(TB-J606F)은 기본 ADB 포트 5037에서 모델과 전송 ID를 매번 대조한다. Android 10 전용 실험 빌드는 JDK 17에서 `cd android` 후 `./gradlew -PcoredoitP11=true -Ptarget-platform=android-arm64 :app:assembleDebug :fixture:assembleDebug :fixture:assembleSibling`으로 생성한다. 산출물은 `build/p11/`에 분리된다. 기본 빌드는 여전히 API 30 이상이다. P11에서는 캡처·OCR을 선택하지 않는다.
+
+아래 함수는 기존 아이뮤즈 뮤패드 K8(IM-H842) 전용이다. P11에는 사용하지 않는다.
 
 ```sh
 coredoit_tablet_adb() {
@@ -49,17 +51,53 @@ python3 -B tool/smoke/mcp_smoke.py --tailnet https://coredoit-use.example.ts.net
 
 HTTPS 443과 /mcp 경로만 지원한다. 인증서 확인을 끌 수 없으며 리디렉션을 따르지 않는다. 휴대폰에서 승인한 테스트 앱을 전면으로 가져와야 화면 검사까지 통과한다. 읽기 전용 기본 모드는 입력 명령을 보내지 않는다. 연결을 끊은 뒤에는 같은 주소로 접속할 수 없어야 한다.
 
-### Codex USB · 뮤패드 K8 전용
+### Codex USB · P11 또는 K8
 
-프로젝트의 `.codex/config.toml`은 이 Mac의 절대 경로를 사용합니다. 브리지는
-ADB 서버 5041에서 지정된 K8만 확인하고 임시 포트를 엽니다. 각 MCP 요청이 끝날 때 해당 포트를 제거합니다.
-1. K8에서 대상 앱과 권한을 선택하고 세션을 시작합니다. Coredoit 화면을 열어 둡니다.
-2. 프로젝트 MCP가 로드된 Codex에서 “태블릿 연결해 줘”라고 요청합니다. `android_connect`가 승인창을 엽니다.
-3. 대상과 권한을 확인하고 30초 안에 연결을 승인합니다. 세션 중지, 화면 잠금 또는 10분 만료 후 다시 승인해야 합니다.
+프로젝트 루트의 Git 제외 파일 `.codex/config.toml`에 다음 예시의 경로를 이 Mac에 맞춰 지정한다. `.codex/p11-serial`에는 사용자가 지정한 P11의 일련번호 하나만 저장한다(또는 COREDOIT_P11_SERIAL 사용). 식별자와 인증 정보는 공유하거나 커밋하지 않는다.
+
+```toml
+[mcp_servers.coredoit_p11]
+command = "/absolute/path/to/python3"
+args = ["-B", "/absolute/project/tool/smoke/codex_usb.py"]
+tool_timeout_sec = 60
+[mcp_servers.coredoit_p11.env]
+COREDOIT_DEVICE = "p11"
+COREDOIT_ADB = "/absolute/path/to/platform-tools/adb"
+```
+
+목록 조회는 기기에 접속하지 않는다. 연결 시 P11은 5037/Lenovo TB-J606F, K8은 5041/IM-H842로 지정된 일련번호와 USB 상태를 대조한다. 해당 전송 ID로 승인 요청하고 각 MCP 요청에 동적 로컬 포트를 열었다 닫는다. K8은 별도 프로파일 `COREDOIT_DEVICE=k8`을 사용한다. P11 연결 실패 시 다른 기기로 대체하지 않는다.
+
+**P11 신규 MCP 연결**: 도구 목록에서 `android_connect`의 `fixtureScope` 지원을 확인한다. 사용자의 명시적 요청이 있을 때만 `{"fixtureScope":"read"}` 또는 별도 제어 요청 시 `{"fixtureScope":"control"}`을 사용한다. 관리 앱 준비와 승인 요청이 하나로 합쳐지므로 아래 CLI 준비와 중복 실행하지 않는다. 승인 후 응답의 Fixture 패키지와 요청 범위를 검사한다. 기존 연결에서 권한을 교체하지 않는다. 인자 없는 기존 방식도 유지한다. 거절·만료·응답 불명 시 자동 재요청 금지.
+
+**P11 USB 디버그 빌드의 Fixture 준비**: 사용자가 연결을 요청한 경우에만 프로젝트 루트에서 다음 명령을 실행한다. 사용자가 매번 관리 앱을 열거나 Fixture를 다시 선택할 필요가 없다.
+
+```sh
+COREDOIT_DEVICE=p11 python3 -B tool/smoke/codex_usb.py --prepare-fixture read
+```
+
+지정 USB 기기를 확인하고 관리 앱만 연다. `ready`는 세션이 아니라 60초짜리 일회성 준비 상태다. 바로 현재 대화에서 `android_connect`를 1회 호출한다. 기기에서 남은 시간 안에 **읽기 승인 및 열기**를 누르면 읽기 전용 세션이 생성되고 Fixture가 열린다. 비밀번호·토큰 전달, 자동 승인, ADB 입력은 없다. 승인 전 관리 화면을 벗어나면 준비는 취소된다.
+
+읽기 검증 후 `android_disconnect`로 브리지를 닫고 같은 준비 명령의 마지막 인자로 `finish-read`를 사용하면 이 경로에서 생성한 읽기 세션만 종료한다. 이후 별도 요청된 제어 검증은 `control`로 준비하고 대화에서 새로 연결한다. **제어 승인** 후에만 MCP로 대상 앱을 실행한다. 기기에서 세션 중지로 철회를 검증한다. 준비 명령 자체는 인증·제어 성공의 증거가 아니다.
+
+`session_active`·`busy`면 기존 세션이나 요청을 교체하지 않는다. `locked`·`accessibility`·`no_focus`면 해당 조건만 확인한다. 거절·만료 시 자동 재시도하지 않는다. 일반 APK, 네트워크 빌드, K8은 이 경로를 지원하지 않는다.
+
+**P11 승인 진단**: `COREDOIT_DEVICE=p11 python3 -B tool/smoke/codex_usb.py --approval-status`로 최근 단계만 확인한다. 승인창을 다시 열거나 준비를 소비하지 않는다. 기기 메모리의 최근 코드만 최대 120초 동안 반환한다. 상태 조회는 승인 증거가 아니며 `granted`도 MCP 인증과 화면 조회 성공을 보장하지 않는다.
+
+- `prepared` → `requested` → `shown` → `waiting`: 준비 → 기기 요청 수신 → 창 표시 → 포커스 확인. `waiting`은 사용자가 화면을 실제로 봤다는 뜻이 아니다.
+- `display_timeout` / `focus_timeout` / `approval_timeout`: 표시 전 / 포커스 전 / 포커스 확인 후 유효한 승인 없이 만료. `declined`와 `dismissed`는 명시적 거절과 창 닫힘이다.
+- `starting` → `granted` 또는 `start_failed` / `start_timeout`: 승인 후 세션 생성. `transport_timeout`은 호스트가 응답을 받지 못한 것으로 기기 거절을 뜻하지 않는다.
+- 새 P11 USB 브리지는 디버그 관리 앱에 45초 승인 시간을 요청한다. 카운트다운은 Fixture 준비 경로에 표시되며, 승인 후 세션 시작은 별도 4초다. ADB 대기 52초, Codex 도구 제한 60초. 기존 상주 브리지는 새 프로세스로 로드되기 전까지 30초를 사용한다. 사설망 시간은 변경하지 않는다.
+
+**기존 수동 경로**:
+
+1. 태블릿에서 Coredoit Fixture를 선택하고 **일반 세션**을 시작한다. 첫 확인은 읽기 전용이다. 관리 앱을 전면에 둔다.
+2. Codex에서 `android_connect`를 요청하고 기기에서 대상과 권한 확인 후 제한 시간 안에 직접 승인한다. 토큰은 대화에 입력하지 않는다.
+3. 읽기 전용이면 기기에서 직접 Fixture를 열고 `android_screen` 응답을 확인한다. 제어 검증은 기존 연결 해제 및 기기 세션 중지 후 화면 제어를 허용한 새 세션으로 승인한다.
+4. 기기에서 중지하면 다음 MCP 조회가 거부되어야 한다. 만료·잠금 시에도 새 승인이 필요하다.
 
 세션 토큰은 브리지 메모리에서만 사용합니다. 디버깅을 허용한 컴퓨터의 프로그램은 승인 요청을 보낼 수 있으므로 본인이 요청한 경우에만 승인하세요.
 기존 수동 토큰 방식은 테스트용으로 유지합니다. 일반 Codex 설정에서는 `COREDOIT_MCP_TOKEN`을 전달하지 않습니다.
-도구 목록은 `android_tools.json`에 저장한 K8의 MCP 스키마를 사용합니다. Android 도구 변경 시 함께 갱신하세요.
+도구 목록은 `android_tools.json`에 저장한 기본 13개 스키마를 사용하며 승인 직후 실기기의 도구명과 입력 규격을 대조합니다. 두 목록이 다르면 연결하지 않습니다.
 
 개발용 검증은 테스트 앱과 usbFixture 계측 APK가 설치된 K8에서만
 `/usr/bin/python3 -B tool/smoke/codex_usb.py --verify-fixture`로 실행합니다.
@@ -87,3 +125,72 @@ python3 -B tool/smoke/private_pair.py --tailnet https://coredoit-use.example.ts.
 ```
 
 태블릿이 발급한 6자리 번호와 컴퓨터에 표시된 번호를 비교한다. 직접 시작한 요청이고 대상 앱, 제어 범위, 번호가 모두 일치할 때만 30초 안에 승인한다. 번호만으로는 인증되지 않는다. 승인한 연결의 자격 증명은 메모리에서만 사용하며 새 승인, 네트워크 해제 또는 세션 종료 시 무효화된다. 이 시험은 앱 목록과 읽기 권한을 확인한다. 공개 Funnel과 ChatGPT OAuth는 별도 경로다.
+
+### Mac 전용 사설망 stdio 검증
+
+P11 네트워크 디버그 빌드에서만 사용한다. P11의 관리 앱을 명시적 액션 `com.coredoit.PREPARE_PRIVATE_FIXTURE`로 열면 사설망 제어 승인 질문이 표시된다. 사용자 승인 전에는 세션을 생성하지 않는다. 로그인 필요 시 P11에서 같은 Tailnet으로 로그인하고 관리 앱으로 돌아온다. USB를 분리한 뒤 Mac에서 실행:
+
+```sh
+notice_dir=$(mktemp -d)
+swiftc tool/smoke/PairNotice.swift -o "$notice_dir/PairNotice"
+python3.11 -B tool/smoke/codex_private.py --notice "$notice_dir/PairNotice"
+```
+
+위 Python 프로세스는 MCP 클라이언트에 stdio로 연결한다. 도구 목록은 오프라인이다. 명시적 android_connect에서만 같은 사설망의 온라인 Coredoit Android 피어 1대를 선택한다. 다른 테스트 기기는 오프라인이어야 하며 P11과 Mac 패널의 번호가 같은 경우에만 P11에서 승인한다. 번호·토큰을 대화에 적지 않는다. android_status와 android_list_apps로 Fixture만 확인한 뒤 한 동작씩 화면을 다시 조회한다. USB 브리지 또는 공개 주소로 자동 전환하지 않는다. 연결 해제 후 기기 세션도 종료한다.
+
+### P11 사설망 진단 (USB 연결 중, 제어 증거 아님)
+프로젝트 루트에서 `python3.11 -B tool/smoke/p11_network_status.py` 실행.
+고정 P11 USB 프로필과 관리 앱 PID를 확인하고 마지막 디버그 상태명·8787 리스너·네트워크 프로세스·관리 앱 포커스만 출력한다.
+마지막 이벤트는 과거 상태일 수 있다. 피어 온라인·TLS·MCP 인증 성공은 별도로 확인한다.
+활성 세션 중에는 접근성 서비스와 충돌할 수 있는 uiautomator dump나 계측 테스트를 사용하지 않는다.
+
+### 실사용 앱 한정 사설망 브리지
+기기에서 직접 선택한 대상 외에 클라이언트에서도 패키지와 권한을 제한할 수 있다. 예:
+
+```sh
+python3.11 -B tool/smoke/codex_private.py --notice /path/to/PairNotice \
+  --package com.google.android.calculator --package com.android.calculator2 --scope control
+```
+
+- 두 옵션은 함께 사용한다. 패키지는 정확한 이름만 허용하며 제조사별 차이는 --package 반복으로 지정한다. --scope read는 읽기 전용 세션만 허용한다.
+- android_connect 성공 전 android_status에서 대상·제어 권한·동작 요청 권한을 검사한다. 이후 상태 재조회 시에도 불일치하면 로컬 인증 헤더를 비우고 연결을 닫는다. 이 검사는 기기의 단일 앱 제한을 대체하지 않는다.
+- private_peer / private_tls / private_transport는 피어·인증서·전송 오류, private_busy / private_relay는 요청 제한·기기 내 중계 실패다. private_challenge는 번호 발급 전, private_grant는 번호 발급 후 승인 실패다. 서버가 원인을 세분하지 않으므로 거절이라고 단정하거나 자동 재시도하지 않는다.
+- 사설망 TLS 성공만으로 세션의 앱이나 권한을 알 수 없다. 웹 공개나 USB 경로 전환은 없다.
+
+### 권한 만료 후 재연결 (사설망 전용)
+기존 ‘세션 시작’은 계속 10분 후 서버까지 닫는다. 새 옵션은 네트워크 APK에서 앱 하나와 권한을 고르고 **무선 연결 대기 · 30분**을 선택한다. 별도로 Tailnet 연결을 누를 필요 없다. 최초 로그인은 여전히 기기에서 필요할 수 있다.
+
+- 대기 중 MCP 화면·제어 권한은 없다. 번호 승인 뒤 최장 10분 또는 대기 종료 중 더 이른 시점까지 유효하다. 재승인마다 인증 정보와 MCP 엔진을 새로 만들며 지난 세션의 스냅샷을 사용할 수 없다.
+- **접근 권한만 철회**는 대기를 유지한다. **무선 대기 및 세션 중지**, 화면 꺼짐, 접근성 해제, 앱 프로세스 종료 또는 30분 경과 시 재시작은 로컬 동의가 필요하다. 부팅 시 권한을 복원하지 않는다.
+- 앱이 뒤에 있을 때 알림을 탭하면 승인 화면으로 이동한다. 알림 자체는 승인이 아니다. 알림 권한이 없으면 관리 앱을 전면에 둔다. 공개 Funnel, OAuth, 토큰 보기와 병용하지 않는다.
+- P11 네트워크 디버그 APK의 명시적 intent `com.coredoit.PREPARE_PRIVATE_CALCULATOR`는 지원 목록에서 보호되지 않은 계산기가 정확히 하나일 때만 확인창을 띄운다. 자동 승인하지 않는다.
+- 같은 디버그 경로에서 `com.coredoit.PREPARE_PRIVATE_` 뒤에 `CLOCK`, `FILES`, `CALENDAR`, `KEEP`을 붙여 지정 Google 앱 하나의 전환 창을 열 수 있다. 기존 대기가 있으면 P11에서 ‘기존 대기 종료 및 전환’을 확인해야 한다. 새 패키지에 맞춘 별도 브리지와 번호 승인이 필요하다. 이 경로는 제어 권한을 요청하므로 읽기 전용 세션에는 사용하지 않는다.
+- 기본 ADB 포트는 5037이다. Mac에서 5041 서버가 동일한 USB P11을 잡은 경우에만 `COREDOIT_P11_ADB_PORT=5041 python3.11 -B tool/smoke/p11_network_status.py`를 쓸 수 있다. 일련번호·모델·USB 전송 검사는 그대로 적용하며 자동 전환하지 않는다.
+
+승인창을 예고하기 전에 `python3.11 -B tool/smoke/codex_private.py --probe`로 사설망 HTTPS가 실제로 응답하는지 확인할 수 있다. 이 명령은 인증 정보 없이 /mcp에만 요청하며, 예상한 401일 때만 성공 코드로 종료한다. 이는 기기에서 승인창이 보이거나 제어가 허용된다는 뜻이 아니다. 피어 미발견·TLS 실패 시 /pair 요청을 보내지 않는다.
+
+### 입력과 저장 판정
+
+- `android_type`의 `sent`는 전송 결과다. `display`는 직후 같은 창·노드에서 관찰한 `matched` / `different` / `unavailable` 중 하나이며, `persistence`는 언제나 `unverified`다. 읽기 실패·표시 지연을 이유로 자동 재전송하지 않는다. 별도 앱 저장은 목록으로 나간 후 동일 항목을 다시 열어 확인한다.
+- P11 네트워크 **디버그 전용** `com.coredoit.PREPARE_PRIVATE_KEEP_PASTE`는 일반 Keep 경로와 다르다. 비밀이 아닌 시험용 문자열만 `testLines` 문자열 extra에 `제목|항목1|항목2` 형식으로 담는다. 앱별 제어 권한과 클립보드 덮어쓰기를 기기에서 확인한다. 일반 세션에는 적용하지 않는다.
+- 이 모드의 입력은 일치하는 편집 제목과 포커스된 빈 목록 행을 요구한다. 각 승인 문구는 대기 창당 1회만 허용한다. 클립보드에 쓴 뒤에도 포커스나 권한이 바뀌면 붙여넣지 않는다. 이 경우에도 클립보드 및 키보드 기록에 문구가 남을 수 있다. 기존 클립보드 내용을 읽거나 복원하지 않는다.
+- `keep_evidence.verify(index, reopened, title, expected)`는 동일 권한의 전체 목록 화면과 다시 연 편집 화면을 전달받아 판정만 한다. 기기 조작이나 화면 저장을 하지 않는다. `reopened_match`는 보이는 목록에서 한 건이고 재열기 후 행 수·순서·내용이 일치한다는 의미로, 클라우드 동기화를 증명하지 않는다.
+
+### P11 사설망 전환 실증 (기본 단일 앱과 별도)
+- 디버그 관리 앱의 명시적 요청 액션은 com.coredoit.PREPARE_PRIVATE_WORKFLOW. 패키지 인자로 범위를 늘릴 수 없다. 기기 승인 목록은 Files · 캘린더 · 계산기 · 시계이며 Keep은 제외한다. 대기 시작 후 최대 10분이다. 해당 앱들은 읽기 및 제어 대상이므로 별도의 사용자 동의가 필요하다.
+- Mac에서 codex_private.py --notice /path/to/PairNotice --workflow 를 사용한다. 일반 13개 도구에 android_switch_app(package) 하나만 추가된 규격을 확인한다. 전환 후 반드시 android_screen으로 새 스냅샷을 읽는다. 전환 실패 시 권한을 회수한다.
+- 대상 지정 사설망에서 일시적인 연결 초기화·응답 시간 초과 시 이전 동작의 성공 여부는 미확인이다. 60초 안에 android_connection_status, android_screen 순으로 명시적으로 재검증한다. 같은 승인과 패키지여야 하며 재실패·만료 시 다음 요청에서 닫는다. 자동 재전송하지 않는다.
+- P11 네트워크 시험 빌드의 Funnel은 일반 사설망과 병용하지 않는다. Fixture 읽기 전용·ChatGPT 등록 클라이언트만 허용하며 앱 목록 추가 공유를 막는다. 정책 변경과 계정·기기 승인은 별개다.
+
+### P11 공개 Fixture 검증 순서
+1. 공개 전, 별도 검증한 디버그 APK만 `p11_fixture_setup.py install --sha256 <새 해시> --previous <설치된 해시>`로 설치한다. 설치와 관리 앱 호출을 같은 명령으로 묶지 않는다. 설치에 실패하면 중단한다.
+2. 사용자 허용 범위와 단일 기기 규칙을 확인하고 `p11_fixture_setup.py prompt --sha256 <새 해시>`를 한 번만 실행한다. 실행 중인 리스너·네트워크 프로세스·관리 대화창이 있으면 두 명령 모두 거부한다. 이 검사는 선행 검사이므로 설치 중 앱을 동시에 조작하지 않는다.
+3. 이후에는 `p11_network_status.py --fixture-events`로만 상태를 관찰한다. 재설치·관리 앱 다시 열기·UIAutomator 연결은 진행 중인 인증을 취소할 수 있다. 화면 보안 플래그를 해제하거나 코드·토큰을 수집하지 않는다.
+4. 기기 동의 후 CODE → 동일한 ChatGPT 인증 탭에 사용자 직접 입력 → REVIEW → 기기 승인 → EXCHANGE → TOKEN → Fixture 전면 전환. CODE_READY는 토큰이 아니다. 실제 ChatGPT 화면 응답과 기기 screen_OK를 대조한다.
+5. 실패하거나 허용 시간이 끝나기 전에 기기 세션 종료, 한시적 기기 규칙 회수 및 HTTP 접근 불가를 확인한다. 실패 시 임의로 재공개하지 않는다.
+
+### 승인형 Fixture 검색 (P11 네트워크 디버그)
+- 별도로 동의한 경우에만 `p11_fixture_setup.py search-prompt --sha256 <설치 APK 해시>`를 사용한다. 일반 `prompt`는 여전히 읽기 전용이다. 서버가 광고하는 권한과 클라이언트가 실제로 요청한 권한은 다르다. 기존 플러그인이 phone:read만 요청하면 입력·클릭은 불가능하다.
+- ChatGPT 클라이언트가 phone:read 및 phone:request를 모두 요청했는지 확인하고 기기에서 승인한다. `android_status`의 canControl=false 및 canRequestActions=true가 기대값이다. 동작은 기기에서 매번 확인하며 직접 제어 권한은 발급하지 않는다.
+- 검색창(search_query) 입력과 클릭, 부산 행(busan_row)·다시 검색(reset_search) 클릭만 허용한다. 예: 새 화면의 검색창에 ‘부산’ 입력 요청 → 기기 승인 → 새 화면에서 부산 결과 확인 → 해당 결과 클릭 요청 → 별도 승인 → 상세 화면의 지점명과 코드 확인. 검색은 입력 즉시 반영된다.
+- pending_approval은 실행 전이다. 같은 요청을 재전송하지 말고 android_status.lastAction을 확인한다. 승인 대기 60초, 승인 뒤 실행 가능 시간 10초다. 거절·만료·화면 변경·철회 시 중단한다. sent만으로 성공을 판정하지 않는다.

@@ -9,8 +9,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DiagnosticAuthTest {
-    private fun initialize(token: String?, origin: String = "http://127.0.0.1:8787"): Int {
-        val http = URL("http://127.0.0.1:8787/mcp").openConnection() as HttpURLConnection
+    private val testPort = testPort()
+    private fun initialize(token: String?, origin: String = "http://127.0.0.1:$testPort"): Int {
+        val http = URL("http://127.0.0.1:$testPort/mcp").openConnection() as HttpURLConnection
         return try {
             http.connectTimeout = 3000
             http.readTimeout = 5000
@@ -38,7 +39,7 @@ class DiagnosticAuthTest {
         val server = LocalMcpServer(ControlEngine(blocked, { false }, { false }))
         sessions.start("com.coredoit.fixture", false)
         val token = requireNotNull(sessions.token)
-        server.start(sessions::authorize)
+        server.startOn(testPort, sessions::authorize)
         try {
             assertEquals(401, initialize(null))
             assertEquals(403, initialize(token, "https://invalid.example"))

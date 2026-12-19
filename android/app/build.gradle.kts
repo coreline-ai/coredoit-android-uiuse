@@ -12,7 +12,7 @@ val probeLibs = layout.buildDirectory.dir("generated/coredoitNetworkProbe/jniLib
 
 if (networkProbeEnabled) {
     val binary = networkSource.file("build/coredoit-tsnet-android-arm64").asFile
-    val expected = "8e47fd04ee9b5488fe0b7dce64980c219b5e5d894c48526a16df16c7d53eaa16"
+    val expected = "359f92b16b122f1e950dc8d97924493d957763c7a64f9f2df123d7b92e0d7a3c"
     val stage = tasks.register<Sync>("stageCoredoitNetworkProbe") {
         inputs.property("expectedDigest", expected)
         inputs.file(binary)
@@ -55,6 +55,10 @@ android {
     buildFeatures { buildConfig = true }
     defaultConfig {
         manifestPlaceholders["usbApprovalEnabled"] = (!networkProbeEnabled).toString()
+        buildConfigField("boolean", "P11_FIXTURE_PRIVATE",
+            (networkProbeEnabled && providers.gradleProperty("coredoitP11").orNull == "true").toString())
+        buildConfigField("boolean", "P11_FIXTURE_USB",
+            (!networkProbeEnabled && providers.gradleProperty("coredoitP11").orNull == "true").toString())
         for (provider in listOf("GEMINI", "GROK")) {
             val id = project.findProperty("COREDOIT_${provider}_ID")?.toString().orEmpty()
             val redirect = project.findProperty("COREDOIT_${provider}_REDIRECT")?.toString().orEmpty()
@@ -70,7 +74,7 @@ android {
         applicationId = "com.coredoit.coredoit_android_use"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = 30
+        minSdk = if (providers.gradleProperty("coredoitP11").orNull == "true") 29 else 30
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
