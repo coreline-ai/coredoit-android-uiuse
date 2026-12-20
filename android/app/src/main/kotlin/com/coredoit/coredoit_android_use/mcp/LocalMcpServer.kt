@@ -23,7 +23,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.McpJson
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 
-class LocalMcpServer(
+internal class LocalMcpServer(
     private val engine: ControlEngine?,
     private val log: ActivityLog = ActivityLog(),
     private val proof: BridgeProof? = null,
@@ -34,10 +34,22 @@ class LocalMcpServer(
     private val image: ((String) -> ByteArray?)? = local?.takeIf {
         it.has(com.coredoit.coredoit_android_use.advanced.Feature.IMAGE)
     }?.let { it::image },
+    private val textOwner: (() -> Any?)? = local?.takeIf {
+        it.has(com.coredoit.coredoit_android_use.advanced.Feature.TEXT)
+    }?.let { it::textOwner },
+    // Bind termination to the authenticated generation that created this MCP session.
+    private val batchCloser: (() -> (() -> Boolean)?)? = null,
+    private val beginRead: ((String?) -> Boolean)? = null,
+    private val visuals: () -> com.coredoit.coredoit_android_use.integration.VisualPort? = {
+        if (image == null || local == null) null else local.actionOwner()?.let {
+            com.coredoit.coredoit_android_use.integration.VisualSession(local,it)
+        }
+    },
     private val sessionFeatures: (() -> LocalFeatures)? = null,
+    private val launchSession: (() -> LaunchSession)? = null,
     private val sessionEngine: (() -> ControlEngine)? = null,
 ) {
-    init { require((engine == null) == (sessionEngine != null)) }
+    init { require(listOfNotNull(engine, sessionEngine, launchSession).size == 1) }
     @Volatile private var shutdown: (() -> Unit)? = null
     val running: Boolean get() = shutdown != null
 
@@ -87,7 +99,9 @@ class LocalMcpServer(
                     return@intercept
                 }
                 val header = call.request.headers.getAll(HttpHeaders.Authorization)?.singleOrNull()
-                if (!authorize(header)) {
+                val fresh = call.request.httpMethod.value == "POST" && request.local.uri == "/mcp" &&
+                    call.request.headers.getAll("Mcp-Session-Id") == null
+                if (!authorize(header) && !(fresh && beginRead?.invoke(header) == true && authorize(header))) {
                     call.response.headers.append(HttpHeaders.WWWAuthenticate, "Bearer")
                     call.respond(HttpStatusCode.Unauthorized)
                     finish()
@@ -129,15 +143,19 @@ class LocalMcpServer(
 
     private fun newSession(): Server {
         val server = Server(
-            serverInfo = Implementation(name = "coredoit-android-use", version = "0.1.0"),
+            serverInfo = Implementation(name = "coredoit-android-use", version = com.coredoit.coredoit_android_use.BuildConfig.VERSION_NAME),
             options = ServerOptions(
                 capabilities = ServerCapabilities(
                     tools = ServerCapabilities.Tools(listChanged = false),
                 ),
             ),
         )
+        launchSession?.let {
+            server.registerLaunchTools(it(), log)
+            return server
+        }
         val scoped = sessionFeatures?.invoke() ?: local
-        server.registerScreenTools(scoped?.engine ?: sessionEngine?.invoke() ?: checkNotNull(engine), log, inventory, scoped, image)
+        server.registerScreenTools(scoped?.engine ?: sessionEngine?.invoke() ?: checkNotNull(engine), log, inventory, scoped, image, textOwner, visuals(), batchCloser?.invoke())
         return server
     }
 }

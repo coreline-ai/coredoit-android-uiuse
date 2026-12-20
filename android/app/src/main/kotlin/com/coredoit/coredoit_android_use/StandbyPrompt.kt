@@ -20,7 +20,8 @@ internal object StandbyPrompt {
         main.post { pending?.fail("cancelled") }
     }
 
-    fun ask(app: Application, window: PrivateWindow, number: String, label: String, paste: Boolean, valid: () -> Boolean): Boolean {
+    fun ask(app: Application, window: PrivateWindow, number: String, label: String, paste: Boolean,
+            valid: () -> Boolean, openTarget: ((MainActivity) -> Boolean)? = null): String? {
         val attempt = ApprovalAttempt(SystemClock::elapsedRealtime) {}
         val manager = app.getSystemService(NotificationManager::class.java)
         var box: AlertDialog? = null
@@ -32,17 +33,28 @@ internal object StandbyPrompt {
                 main.postDelayed({ show() }, 250)
                 return
             }
-            val scope = if (window.control) "화면 읽기 및 제어" else "화면 읽기만"
+            val scope = if (window.launchOnly) "목록 검색·앱 실행·허용 앱의 전면 여부만. 화면 읽기·조작 불가" else if (window.control) "화면 읽기 및 제어" else if (window.scroll) "화면 읽기 및 목록 스크롤만" else "화면 읽기만"
             val warning = if (paste) "\n시험 항목 붙여넣기 · 클립보드 덮어쓰기" else ""
+            val repeated = if (window.launchOnly || window.control || window.workflow || paste) null else
+                android.widget.CheckBox(activity).apply {
+                    text = "이 연결로 같은 앱의 위 권한 반복 허용 · 대기 종료까지 최대 ${window.minutes}분, 작업당 10분. 화면을 끄면 종료"
+                    isChecked = false
+                    filterTouchesWhenObscured = true
+                }
+            val confirm = if (window.launchOnly) "실행 전용 승인" else if (openTarget == null) "연결 승인" else "승인하고 앱 열기"
+            val opening = if (openTarget == null) "" else "\n승인하면 선택한 앱이 열립니다. 반복 갱신 시에는 다시 열지 않습니다."
             val dialog = AlertDialog.Builder(activity)
+                .apply { if (repeated != null) setView(repeated) }
                 .setTitle("$label · 사설망 연결 승인")
-                .setMessage("대상: ${window.target}\n권한: $scope · 최대 10분$warning\n\n연결 번호  $number\n직접 요청하고 컴퓨터와 번호가 같을 때만 승인하세요. 승인하면 기존 연결은 종료됩니다.")
+                .setMessage("대상: ${window.target}\n권한: $scope · 최대 10분$warning$opening\n\n연결 번호  $number\n직접 요청하고 컴퓨터와 번호가 같을 때만 승인하세요. 승인하면 기존 연결은 종료됩니다.")
                 .setNegativeButton("거절") { _, _ -> attempt.fail("declined") }
-                .setPositiveButton("연결 승인") { _, _ ->
+                .setPositiveButton(confirm) { _, _ ->
                     if (UsbApprovalProvider.foreground === activity &&
                         box?.window?.decorView?.hasWindowFocus() == true && valid()) {
                         attempt.focused()
-                        attempt.grant("approved")
+                        val choice = if (repeated?.isChecked == true) "repeat_read" else "approved"
+                        if (openTarget == null) attempt.grant(choice)
+                        else attempt.approveAndOpen(choice) { openTarget(activity) }
                     } else attempt.fail("expired")
                 }.create()
             box = dialog
@@ -56,7 +68,7 @@ internal object StandbyPrompt {
                 fun tick() {
                     if (!dialog.isShowing || !attempt.active()) return
                     if (dialog.window?.decorView?.hasWindowFocus() == true) attempt.focused()
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).text = "연결 승인 (${attempt.remainingSeconds()}초)"
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).text = "$confirm (${attempt.remainingSeconds()}초)"
                     main.postDelayed({ tick() }, 500)
                 }
                 tick()
@@ -83,7 +95,7 @@ internal object StandbyPrompt {
             show()
         }
         return try {
-            attempt.await() == "approved" && valid()
+            attempt.await()?.takeIf { valid() }
         } finally {
             attempt.fail("interrupted")
             main.post {

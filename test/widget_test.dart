@@ -196,6 +196,99 @@ Future<void> tapText(WidgetTester tester, String text) async {
 }
 
 void main() {
+  for (final changed in [false, true]) {
+    testWidgets(
+      'launch shortcut rechecks targets before standby: changed=$changed',
+      (tester) async {
+        const channel = MethodChannel('coredoit/local');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final api = FakeApi()..networkState = 'idle';
+        final starts = <Map>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          switch (call.method) {
+            case 'recentLaunch':
+              return {'org.example.notes': 'Notes'};
+            case 'launchChoices':
+              return [
+                {
+                  'package': 'org.example.notes',
+                  'label': 'Notes',
+                  'selected': !changed,
+                },
+                {
+                  'package': 'org.example.other',
+                  'label': 'Other',
+                  'selected': changed,
+                },
+              ];
+            case 'waitLaunch':
+              starts.add(call.arguments as Map);
+              api.networkState = 'standby_launch_connected';
+              return null;
+            case 'start':
+              fail('Never request screen access for this shortcut.');
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        await tester.pumpWidget(CoredoitApp(api: api));
+        await tester.pumpAndSettle();
+        expect(find.text('Notes · org.example.notes'), findsOneWidget);
+        expect(starts, isEmpty);
+        await tapText(tester, '이 목록으로 바로 대기');
+        expect(find.byType(AlertDialog), findsNothing);
+        if (changed) {
+          expect(starts, isEmpty);
+          expect(find.text('앱 실행 전용 · 무선'), findsOneWidget);
+          expect(find.text('이 목록으로 바로 대기'), findsNothing);
+        } else {
+          expect(starts.single['apps'], ['org.example.notes']);
+          expect(find.text('승인 전 · 실행 불가'), findsOneWidget);
+        }
+      },
+    );
+  }
+  testWidgets('launch-only picker starts only with explicit app selection', (
+    tester,
+  ) async {
+    const channel = MethodChannel('coredoit/local');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final api = FakeApi()..networkState = 'idle';
+    final starts = <Map>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'launchChoices') {
+        return [
+          {
+            'label': 'Example Launcher',
+            'package': 'org.example.home',
+            'selected': false,
+          },
+          {
+            'label': 'Reader',
+            'package': 'org.example.reader',
+            'selected': false,
+          },
+        ];
+      }
+      if (call.method == 'waitLaunch') {
+        starts.add(call.arguments as Map);
+        api.networkState = 'standby_launch_connected';
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    await tapText(tester, '앱 실행 전용 · 무선');
+    expect(starts, isEmpty);
+    await tester.enterText(find.byType(TextField), 'home');
+    await tester.pumpAndSettle();
+    expect(find.text('Reader'), findsNothing);
+    await tapText(tester, 'Example Launcher');
+    await tapText(tester, '실행 전용 대기 시작');
+    expect(starts.single['apps'], ['org.example.home']);
+    expect(find.text('승인 전 · 실행 불가'), findsOneWidget);
+  });
   testWidgets('first use: explicit choice, no technical fields, read only', (
     tester,
   ) async {
@@ -252,6 +345,52 @@ void main() {
     },
   );
 
+  testWidgets('text browsing does not require image or control', (
+    tester,
+  ) async {
+    final api = FakeApi()..networkState = 'idle';
+    const channel = MethodChannel('coredoit/local');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final starts = <Map>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'recent') return 'org.example.notes';
+      if (call.method == 'start') {
+        starts.add(call.arguments as Map);
+        api.active = true;
+        api.target = 'org.example.notes';
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    await tapText(tester, '최근 앱 · 테스트 노트');
+    expect(starts, isEmpty);
+    expect(api.active, isFalse);
+    await tapText(tester, '탐색과 동작 요청');
+    await tapText(tester, '텍스트 읽기 확장');
+    await tapText(tester, '탐색 허용하고 시작');
+    expect(starts.single['features'], ['BROWSE', 'TEXT']);
+    expect(starts.single['control'], isFalse);
+    expect(starts.single['apps'], isEmpty);
+    expect(find.text('외부 AI 연결'), findsOneWidget);
+    await tapText(tester, '세션 중지');
+    await tapText(tester, '최근 앱 · 테스트 노트');
+    expect(find.text('읽기 전용으로 시작'), findsOneWidget);
+    expect(api.active, isFalse);
+  });
+
+  testWidgets('repeat read stays visible and revocable between tasks', (
+    tester,
+  ) async {
+    final api = FakeApi()..networkState = 'standby_reader_connected';
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    expect(find.text('다음 읽기 대기'), findsOneWidget);
+    expect(find.text('화면 접근 권한 없음'), findsNothing);
+    expect(find.text('접근 권한만 철회'), findsOneWidget);
+  });
+
   testWidgets('standby is not an active grant and keeps emergency stop', (
     tester,
   ) async {
@@ -275,6 +414,38 @@ void main() {
     expect(api.networkState, 'idle');
   });
 
+  testWidgets(
+    'release check is local, explicit and never installs automatically',
+    (tester) async {
+      const channel = MethodChannel('coredoit/local');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'checkUpdate') {
+          calls.add(call.method);
+          return {'current': '0.2.0 (3)', 'next': '0.3.0 (4)'};
+        }
+        if (call.method == 'downloadUpdate') calls.add(call.method);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        CoredoitApp(
+          api: FakeApi()..networkState = 'idle',
+          initialAdvanced: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty);
+      await tapText(tester, '앱 업데이트 확인 · GitHub');
+      await tapText(tester, '닫기');
+      expect(calls, ['checkUpdate']);
+      await tapText(tester, '앱 업데이트 확인 · GitHub');
+      await tapText(tester, '브라우저에서 받기');
+      expect(calls, ['checkUpdate', 'checkUpdate', 'downloadUpdate']);
+    },
+  );
+
   testWidgets('standby selection requires local consent', (tester) async {
     final api = FakeApi()..networkState = 'idle';
     await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
@@ -283,6 +454,19 @@ void main() {
     await tapText(tester, 'Coredoit Fixture');
     await tapText(tester, '무선 연결 대기 · 30분');
     expect(find.text('무선 대기 시작'), findsOneWidget);
+    expect(find.textContaining('승인하고 앱 열기'), findsOneWidget);
+    await tapText(tester, '120분');
+    expect(
+      tester
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '120분'))
+          .selected,
+      isTrue,
+    );
+    await tapText(tester, '목록 스크롤도 허용');
+    expect(
+      tester.widget<CheckboxListTile>(find.byType(CheckboxListTile).last).value,
+      isTrue,
+    );
     await tapText(tester, '취소');
     expect(api.active, isFalse);
     expect(api.networkState, 'idle');
@@ -684,6 +868,7 @@ void main() {
     final initialPosition = tester.getCenter(stop);
     expect(find.text('아직 도구 호출이 없습니다.'), findsOneWidget);
     api.events = [
+      '12:30:16 android_frame 성공',
       '12:30:15 android_screen 성공',
       '12:30:14 android_click 거부',
       '12:30:13 android_repeat 성공',
@@ -696,6 +881,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('12:30:13 android_type 실패'));
     await tester.pumpAndSettle();
+    expect(find.text('12:30:16 android_frame 성공'), findsOneWidget);
     expect(find.text('12:30:15 android_screen 성공'), findsOneWidget);
     expect(find.text('12:30:14 android_click 거부'), findsOneWidget);
     expect(find.text('12:30:13 android_repeat 성공'), findsOneWidget);

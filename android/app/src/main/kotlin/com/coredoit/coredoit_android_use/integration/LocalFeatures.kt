@@ -17,6 +17,7 @@ class LocalFeatures(
     initial: String,
     private val live: () -> Boolean,
     private val permitted: (AppCatalog.Target) -> Boolean,
+    private val privateOnly: () -> Boolean = { false },
     private val audience: () -> Any? = { grant },
     private val bind: (AppCatalog.Target) -> ControlEngine,
     private val revoke: () -> Unit,
@@ -32,8 +33,12 @@ class LocalFeatures(
     val packages get() = targets.keys
     private val delivery = com.coredoit.coredoit_android_use.capture.PreviewDelivery(SystemClock::elapsedRealtime)
     fun discardImage() = delivery.clear()
+    internal fun actionOwner(): Any? = audience()?.takeIf {
+        privateOnly() && valid(Feature.BROWSE, active) && engine.canBrowse()
+    }
+    internal fun textOwner(): Any? = audience()?.takeIf { valid(Feature.TEXT, active) }
     fun networkEligible(public: Boolean) = grant.features.all {
-        it == Feature.IMAGE || it == Feature.BROWSE || (!public && it == Feature.SWITCH)
+        it == Feature.TEXT || it == Feature.IMAGE || it == Feature.BROWSE || (!public && it == Feature.SWITCH)
     }
 
     fun image(id: String): ByteArray? {
@@ -51,6 +56,10 @@ class LocalFeatures(
             throw Refused("cancelled")
         }
         return data
+    }
+
+    internal fun launchable() = targets.values.filter {
+        (it.name == active || valid(Feature.SWITCH,it.name)) && permitted(it)
     }
 
     fun alternatives() = targets.values.filter { it.name != active && permitted(it) }

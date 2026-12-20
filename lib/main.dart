@@ -42,13 +42,33 @@ class _DashboardState extends State<_Dashboard> {
   ControlStatus? _state;
   String? _selected;
   String? _recent;
+  Map<String, String> _launchShortcut = const {};
+  int _shortcutVersion = 0;
+
+  Future<void> _loadLaunchShortcut() async {
+    final version = ++_shortcutVersion;
+    Map<String, String>? saved;
+    try {
+      saved = await localChannel.invokeMapMethod<String, String>(
+        'recentLaunch',
+      );
+    } on PlatformException {
+      // Unavailable in USB builds and while a session is active.
+    } on MissingPluginException {
+      // Older shell.
+    }
+    if (!mounted || version != _shortcutVersion || !_visible) return;
+    setState(() => _launchShortcut = saved ?? const {});
+  }
+
   late bool _details = widget.initialAdvanced;
-  bool _browse = false, _image = false;
+  bool _browse = false, _image = false, _text = false;
   final _additional = <String>{};
 
   void _clearOptions() {
     _browse = false;
     _image = false;
+    _text = false;
     _additional.clear();
     _control = false;
   }
@@ -91,6 +111,7 @@ class _DashboardState extends State<_Dashboard> {
     final features = [
       if (_browse) 'BROWSE',
       if (_image) 'IMAGE',
+      if (_text) 'TEXT',
       if (_additional.isNotEmpty) 'SWITCH',
     ];
     if (features.isEmpty && !private) return _start();
@@ -171,6 +192,10 @@ class _DashboardState extends State<_Dashboard> {
       if (!mounted || version != _version || !_visible) return;
       setState(() {
         if (!status.active) _features = [];
+        if (status.networkState == 'idle' &&
+            _state?.networkState?.startsWith('standby_launch_') == true) {
+          unawaited(_loadLaunchShortcut());
+        }
         if (_state?.active == true && !status.active) {
           _clearOptions();
           _selected = null;
@@ -213,6 +238,7 @@ class _DashboardState extends State<_Dashboard> {
         }
       });
       unawaited(_recentApp(version));
+      if (_visible && _state?.active != true) unawaited(_loadLaunchShortcut());
     } on PlatformException {
       if (!mounted || version != _appsVersion) return;
       setState(() {
@@ -266,21 +292,166 @@ class _DashboardState extends State<_Dashboard> {
     });
   }
 
+  Future<void> _launchOnly({Map<String, String>? shortcut}) => _act(() async {
+    final version = _appsVersion;
+    final choices = await localChannel.invokeListMethod<dynamic>(
+      'launchChoices',
+    );
+    if (!mounted || !_visible || version != _appsVersion || choices == null) {
+      return;
+    }
+    final apps = choices.cast<Map>();
+    final selected = apps
+        .where((a) => a['selected'] == true)
+        .map((a) => a['package'] as String)
+        .toSet();
+    if (shortcut != null) {
+      final current = {
+        for (final a in apps)
+          if (a['selected'] == true)
+            a['package'] as String: a['label'] as String,
+      };
+      if (current.isEmpty ||
+          current.length > 4 ||
+          current.length != shortcut.length ||
+          current.entries.any((e) => shortcut[e.key] != e.value)) {
+        _shortcutVersion++;
+        _launchShortcut = const {};
+        _error = '이전 앱 목록이 변경되었습니다. 실행할 앱을 다시 선택하세요.';
+        return;
+      }
+      await localChannel.invokeMethod<void>('waitLaunch', {
+        'apps': selected.toList(),
+      });
+      return;
+    }
+    var query = '';
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) {
+          final filtered = apps
+              .where(
+                (a) => "${a['label']} ${a['package']}".toLowerCase().contains(
+                  query,
+                ),
+              )
+              .toList();
+          return AlertDialog(
+            title: Text('앱 실행 전용 · ${selected.length}/4'),
+            content: SizedBox(
+              width: 460,
+              height: 390,
+              child: Column(
+                children: [
+                  const Text(
+                    '번호 승인 후 10분 이내에 선택한 앱만 추가 확인 없이 열고 전면 여부를 확인합니다. 화면 내용과 이미지는 공유하지 않습니다. 다음에는 목록만 기억합니다.',
+                  ),
+                  TextField(
+                    decoration: const InputDecoration(
+                      hintText: '앱 이름 또는 패키지 검색',
+                    ),
+                    onChanged: (s) =>
+                        update(() => query = s.trim().toLowerCase()),
+                  ),
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? const Center(child: Text('검색 결과 없음'))
+                        : ListView.builder(
+                            itemCount: filtered.length,
+                            itemBuilder: (context, i) {
+                              final app = filtered[i];
+                              final name = app['package'] as String;
+                              return CheckboxListTile(
+                                title: Text(app['label'] as String),
+                                subtitle: Text(name),
+                                value: selected.contains(name),
+                                onChanged:
+                                    selected.length >= 4 &&
+                                        !selected.contains(name)
+                                    ? null
+                                    : (value) => update(() {
+                                        if (value == true) {
+                                          selected.add(name);
+                                        } else {
+                                          selected.remove(name);
+                                        }
+                                      }),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('취소'),
+              ),
+              FilledButton(
+                onPressed: selected.isEmpty
+                    ? null
+                    : () => Navigator.pop(context, true),
+                child: const Text('실행 전용 대기 시작'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (mounted && accepted == true) {
+      await localChannel.invokeMethod<void>('waitLaunch', {
+        'apps': selected.toList(),
+      });
+    }
+  });
+
   Future<void> _waitPrivate() async {
     final app = _apps[_selected];
     if (app == null || app.fixed || app.protectedApp || _busy) return;
     final control = _control;
+    var minutes = 30;
+    var scroll = false;
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('무선 연결 요청을 받을까요?'),
         scrollable: true,
-        content: Text(
-          '${app.label} · ${app.packageName}\n'
-          '${control ? "화면 읽기 및 제어" : "화면 읽기만"}\n\n'
-          '사설망에서 30분간 요청을 받습니다. 번호를 승인해야만 선택한 앱의 화면을 읽을 수 있습니다. '
-          '${control ? "제어 승인 시 클릭과 입력으로 실제 작업이 실행될 수 있습니다. " : ""}'
-          '권한은 승인마다 최대 10분이며 대기 종료 시 함께 만료됩니다. 화면을 끄거나 중지하면 즉시 종료됩니다.',
+        content: StatefulBuilder(
+          builder: (context, update) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${app.label} · ${app.packageName}'),
+              if (control)
+                const Text('화면 읽기 및 제어 · 30분 대기. 승인 시 클릭과 입력이 실행될 수 있습니다.')
+              else ...[
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final n in [30, 60, 120])
+                      ChoiceChip(
+                        label: Text('$n분'),
+                        selected: minutes == n,
+                        onSelected: (_) => update(() => minutes = n),
+                      ),
+                  ],
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: scroll,
+                  title: const Text('목록 스크롤도 허용'),
+                  subtitle: const Text('클릭·입력·이미지 전송은 허용하지 않습니다.'),
+                  onChanged: (v) => update(() => scroll = v == true),
+                ),
+                const Text(
+                  '‘승인하고 앱 열기’를 누르면 선택한 앱이 열립니다. 반복 접근은 번호 확인 시 별도로 선택하세요.',
+                ),
+              ],
+              const Text('작업당 최대 10분입니다. 화면을 끄거나 중지하면 즉시 종료됩니다.'),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -309,6 +480,8 @@ class _DashboardState extends State<_Dashboard> {
       await localChannel.invokeMethod<void>('waitPrivate', {
         'target': app.packageName,
         'control': control,
+        'minutes': minutes,
+        'scroll': scroll,
       });
       _control = false;
       _selected = null;
@@ -358,6 +531,41 @@ class _DashboardState extends State<_Dashboard> {
     });
   }
 
+  Future<void> _checkUpdate() => _act(() async {
+    final info = await localChannel.invokeMapMethod<String, String?>(
+      'checkUpdate',
+    );
+    if (!mounted || info == null) return;
+    final next = info['next'];
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(next == null ? '새 버전이 없습니다' : '새 버전 $next'),
+        content: Text(
+          [
+            "현재 버전 ${info['current']}",
+            if (next != null)
+              'GitHub에서 같은 종류의 APK를 받습니다. 다운로드 후 파일을 열어 Android에서 업데이트를 확인하세요.',
+          ].join('\n'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('닫기'),
+          ),
+          if (next != null)
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('브라우저에서 받기'),
+            ),
+        ],
+      ),
+    );
+    if (open == true && mounted) {
+      await localChannel.invokeMethod<void>('downloadUpdate');
+    }
+  });
+
   Future<void> _act(Future<void> Function() action) async {
     _version++;
     setState(() {
@@ -370,6 +578,7 @@ class _DashboardState extends State<_Dashboard> {
     } on PlatformException catch (error) {
       _error = switch (error.code) {
         'cancelled' => '화면 공유를 시작하지 않았습니다. 이미지 없이 사용하려면 화면 이미지 공유를 끄세요.',
+        'release_unavailable' => '공개 배포 버전을 확인할 수 없습니다. 네트워크 또는 배포 상태를 확인하세요.',
         'capture_failed' => '화면 공유를 사용할 수 없어 연결을 중지했습니다.',
         'private_failed' => '사설망을 시작할 수 없어 세션을 종료했습니다. 기기 등록과 네트워크를 확인하세요.',
         _ => '요청에 실패했습니다. 서비스 연결과 대상 앱 설치 여부를 확인하세요.',
@@ -388,12 +597,34 @@ class _DashboardState extends State<_Dashboard> {
     final standby = network.startsWith('standby_');
     final enabled = !_busy && !active && !standby;
     if (standby) {
+      final launch = network.startsWith('standby_launch_');
       final group = network.startsWith('standby_group_');
-      final state = network.substring(
-        group ? 'standby_group_'.length : 'standby_'.length,
-      );
+      final scrolling = network.startsWith('standby_scroll');
+      final repeated =
+          network.startsWith('standby_reader_') ||
+          network.startsWith('standby_scrollreader_');
+      final state = launch
+          ? network.substring('standby_launch_'.length)
+          : scrolling
+          ? network.substring(
+              repeated
+                  ? 'standby_scrollreader_'.length
+                  : 'standby_scroll_'.length,
+            )
+          : network.substring(
+              group
+                  ? 'standby_group_'.length
+                  : repeated
+                  ? 'standby_reader_'.length
+                  : 'standby_'.length,
+            );
       final title = switch (state) {
-        'connected' => active ? '무선 연결 승인됨' : '무선 승인 대기',
+        'connected' =>
+          active
+              ? '무선 연결 승인됨'
+              : repeated
+              ? '다음 읽기 대기'
+              : '무선 승인 대기',
         'starting' => '사설망 연결 중',
         'verifying' => '인증서 확인 중',
         'login' => 'Tailscale 로그인 필요',
@@ -416,23 +647,38 @@ class _DashboardState extends State<_Dashboard> {
                 children: [
                   Text(_state!.target ?? '', style: label(15)),
                   Text(
-                    active
-                        ? (_state!.control ? '화면 읽기 및 제어' : '읽기 전용')
+                    launch
+                        ? (active ? '앱 실행과 전면 여부만 허용' : '승인 전 · 실행 불가')
+                        : active
+                        ? (_state!.control
+                              ? '화면 읽기 및 제어'
+                              : scrolling
+                              ? '읽기 및 목록 스크롤'
+                              : '읽기 전용')
+                        : repeated
+                        ? '같은 연결에서 이 앱에 다시 접근할 수 있습니다.'
                         : '화면 접근 권한 없음',
                     style: label(15, color: mint),
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    group
+                    launch
+                        ? '화면 읽기·이미지·터치 없이 앱만 엽니다. 대기 시작부터 최대 10분이며 화면을 끄면 종료됩니다.'
+                        : group
                         ? '승인한 앱 사이의 전환 허용. 대기 시작부터 최대 10분이며 화면을 끄면 종료됩니다.'
-                        : '대기 시작부터 최대 30분 · 번호 승인마다 최대 10분. 화면을 끄면 대기와 권한이 모두 종료됩니다.',
+                        : '선택한 대기 시간 내 작업당 최대 10분. 반복 접근은 별도 선택입니다. 화면을 끄면 대기와 권한이 모두 종료됩니다.',
                     style: label(14),
                   ),
                   Text(
-                    '다른 앱을 사용하는 중에는 연결 요청 알림을 눌러 관리 화면을 여세요. 두 기기의 번호가 같을 때만 승인하세요.',
+                    launch && active
+                        ? '연결된 AI에 앱 이름을 말하세요. 같은 연결에서는 다시 승인할 필요가 없습니다.'
+                        : '다른 앱을 사용하는 중에는 연결 요청 알림을 눌러 관리 화면을 여세요. 두 기기의 번호가 같을 때만 승인하세요.',
                     style: label(14),
                   ),
-                  if (active)
+                  if (scrolling) const Text('이 앱의 목록 스크롤 허용 · 클릭과 입력은 차단'),
+                  if (repeated)
+                    const Text('반복 접근 허용 중 · 화면을 끄거나 권한을 철회하면 종료됩니다.'),
+                  if (active || repeated)
                     Choice(
                       '접근 권한만 철회',
                       Icons.link_off,
@@ -494,7 +740,11 @@ class _DashboardState extends State<_Dashboard> {
     final statusColor = active ? mint : muted;
     final recent = _apps[_recent];
     final observed =
-        _state?.events?.any((line) => line.contains('android_screen 성공')) ==
+        _state?.events?.any(
+          (line) => RegExp(
+            r'android_(screen|observe|frame|screenshot|text_read) 성공$',
+          ).hasMatch(line),
+        ) ==
         true;
     final simple = Panel(
       active
@@ -551,6 +801,27 @@ class _DashboardState extends State<_Dashboard> {
                 ? _loadApps
                 : _pickApp,
           ),
+          if (app == null && network == 'idle') ...[
+            if (_launchShortcut.isNotEmpty && !_appsFailed) ...[
+              const Text('지난 실행 목록 · 화면 공유 없음'),
+              for (final entry in _launchShortcut.entries)
+                Text('${entry.value} · ${entry.key}'),
+              Choice(
+                '이 목록으로 바로 대기',
+                Icons.rocket_launch_outlined,
+                highlight: true,
+                onPressed: enabled
+                    ? () => _launchOnly(shortcut: _launchShortcut)
+                    : null,
+              ),
+              const Text('연결 번호를 승인하기 전에는 앱을 열 수 없습니다.'),
+            ],
+            Choice(
+              _launchShortcut.isEmpty ? '앱 실행 전용 · 무선' : '실행 목록 변경',
+              Icons.rocket_launch_outlined,
+              onPressed: enabled ? () => _launchOnly() : null,
+            ),
+          ],
           if (app != null) ...[
             const SizedBox(height: 12),
             Text(app.label, style: label(19)),
@@ -574,10 +845,19 @@ class _DashboardState extends State<_Dashboard> {
               contentPadding: EdgeInsets.zero,
               title: const Text('화면 이미지 공유'),
               subtitle: const Text(
-                '요청마다 전송할 사진을 먼저 확인합니다. Android 10~13은 시작 시 화면 공유 동의도 필요합니다.',
+                '사진은 확인 후 전송합니다. 작은 영역은 60초 동안 2장 더 허용할 수 있습니다. 탭·끌기는 별도 승인합니다. Android 10~13은 화면 공유 동의가 필요합니다.',
               ),
               value: _image,
               onChanged: !enabled ? null : (v) => setState(() => _image = v),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('텍스트 읽기 확장'),
+              subtitle: const Text(
+                '긴 글과 특정 영역을 읽습니다. 탐색을 켜면 연속 스크롤이 가능하며 기기 선택·클립보드 복사는 별도 승인합니다.',
+              ),
+              value: _text,
+              onChanged: !enabled ? null : (v) => setState(() => _text = v),
             ),
             if (_browse)
               ExpansionTile(
@@ -627,7 +907,7 @@ class _DashboardState extends State<_Dashboard> {
             if (network == 'idle') ...[
               const SizedBox(height: 12),
               const Text(
-                '같은 사설망에서만 연결하려면 아래에서 시작하세요. 인터넷에 공개하지 않습니다. 새 연결은 번호를 확인한 뒤 허용하세요.',
+                '같은 사설망에서만 연결합니다. 번호가 같고 ‘승인하고 앱 열기’가 보이면 한 번 눌러 선택한 앱으로 이동하세요.',
               ),
               Choice(
                 '이 설정으로 사설망 시작',
@@ -635,7 +915,7 @@ class _DashboardState extends State<_Dashboard> {
                 onPressed: canStart ? () => _guidedStart(private: true) : null,
               ),
             ],
-            if (network == 'idle' && !_browse && !_image)
+            if (network == 'idle' && !_browse && !_image && !_text)
               Choice(
                 '무선 연결 대기 · 30분',
                 Icons.wifi,
@@ -655,7 +935,13 @@ class _DashboardState extends State<_Dashboard> {
                 : '아직 AI 연결이 확인되지 않았습니다. 연결 방법을 선택하고 AI에서 이 기기를 연결한 뒤 대상 앱을 여세요.',
           ),
           if (_state!.control) const Text('전체 화면 제어 허용 · 동작이 즉시 실행됩니다.'),
-          if (_features.contains('IMAGE')) const Text('이미지는 전송 전 확인합니다.'),
+          if (_features.contains('TEXT')) const Text('텍스트 읽기 확장 사용 중'),
+          if (_features.contains('IMAGE'))
+            const Text('이미지는 전송 전 확인합니다. 같은 영역 추가 허용은 최대 60초·2장입니다.'),
+          if (_features.contains('IMAGE') && _features.contains('BROWSE'))
+            const Text(
+              '기기·사설 연결에서 이미지 위치 동작을 요청할 수 있습니다. 표시된 위치를 확인하고 한 번씩 승인하세요.',
+            ),
           if (_features.contains('BROWSE'))
             const Text('탐색 모드 · 외부 AI는 동작 요청 허용 후 스크롤할 수 있습니다.'),
           if (_features.contains('SWITCH'))
@@ -980,6 +1266,15 @@ class _DashboardState extends State<_Dashboard> {
                                     }),
                               child: Text(_details ? '간편 화면' : '고급 설정'),
                             ),
+                          if (_details &&
+                              !active &&
+                              !standby &&
+                              (network.isEmpty || network == 'idle'))
+                            TextButton.icon(
+                              onPressed: enabled ? _checkUpdate : null,
+                              icon: const Icon(Icons.system_update),
+                              label: const Text('앱 업데이트 확인 · GitHub'),
+                            ),
                           if (_state!.networkState != null &&
                               (_details ||
                                   active ||
@@ -987,6 +1282,7 @@ class _DashboardState extends State<_Dashboard> {
                                       connected) &&
                               _features.every(
                                 (f) => const {
+                                  'TEXT',
                                   'BROWSE',
                                   'IMAGE',
                                   'SWITCH',
@@ -1065,7 +1361,7 @@ class _RecentActivity extends StatelessWidget {
   // Ignore any line containing unexpected data, including arguments or an app ID.
   static final _allowed = RegExp(
     r'^([01]\d|2[0-3]):[0-5]\d:[0-5]\d\s+'
-    r'android_(status|list_apps|open_app|home|back|find|screen|wait|click|type|scroll|long_click|swipe|screenshot|ocr|switch_app|repeat|ai)\s+'
+    r'android_(end_batch|observe|text_read|text_copy|text_select|collect_text|collect_next|collect_stop|launcher|frame|tap|long_press|drag|swipe_at|scroll_at|status|list_apps|open_app|home|back|find|screen|wait|click|type|scroll|long_click|swipe|screenshot|ocr|switch_app|repeat|ai)\s+'
     r'(성공|거부|실패|승인 대기|전달 · 저장 미확인)$',
   );
 

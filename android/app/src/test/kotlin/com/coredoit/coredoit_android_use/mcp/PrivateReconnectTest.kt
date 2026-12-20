@@ -18,7 +18,9 @@ class PrivateReconnectTest {
                 error("read only")
             override fun awaitChange(revision: Long, timeoutMs: Long) = Unit
         }
-        val server = LocalMcpServer(null, sessionEngine = {
+        val server = LocalMcpServer(null, beginRead=window::beginRead,
+            batchCloser={ window.current()?.let { g -> { window.endBatch(g) } } },
+            sessionEngine = {
             val generation = window.current()
             ControlEngine(screen, { generation != null && window.current() == generation }, { false }, "com.coredoit.fixture", "Coredoit Fixture")
         })
@@ -45,7 +47,17 @@ class PrivateReconnectTest {
             assertTrue(window.open())
             token = window.approve()
             assertNotNull(connect().call("screen")["snapshotId"])
-            window.close()
+            token = window.approve(repeatRead=true)
+            val readOnly = connect()
+            now += 600000
+            readOnly.rpc("tools/list", "{}", 401)
+            val renewed = connect()
+            assertEquals(JsonPrimitive("cancelled"),readOnly.call("screen")["errorCode"])
+            assertNotNull(renewed.call("screen")["snapshotId"])
+            assertEquals(JsonPrimitive("batch_not_current"),readOnly.call("end_batch")["errorCode"])
+            assertNotNull(renewed.call("screen")["snapshotId"])
+            assertEquals(JsonPrimitive("batch_revoked"),renewed.call("end_batch")["outcome"])
+            assertFalse(window.open())
             second.rpc("tools/list", "{}", 401)
         } finally {
             server.stop()

@@ -32,6 +32,37 @@ class ApprovalAttemptTest {
         assertEquals(listOf("requested", "shown", "waiting", "starting", "granted"), events)
     }
 
+    @Test fun onlyFocusedApprovalCanOpenOnce() {
+        attempt.shown()
+        attempt.approveAndOpen("early") { error("unfocused") }
+        assertEquals("not_ready", attempt.state)
+        val next = ApprovalAttempt({ now }) {}
+        next.shown()
+        next.focused()
+        var opens = 0
+        next.approveAndOpen("first") { opens++; true }
+        next.approveAndOpen("second") { opens++; true }
+        assertEquals(1, opens)
+        assertEquals("first", next.await())
+    }
+
+    @Test fun failedSlowOrRevokedOpenNeverReturnsGrant() {
+        for (reason in listOf("failed", "late", "revoked", "unavailable")) {
+            val next = ApprovalAttempt({ now }) {}
+            next.shown()
+            next.focused()
+            next.approveAndOpen("credential") {
+                when (reason) {
+                    "late" -> now += 4000
+                    "revoked" -> next.fail("cancelled")
+                    "unavailable" -> error("no activity")
+                }
+                reason != "failed"
+            }
+            assertNull(next.await())
+        }
+    }
+
     @Test fun lateStartupDoesNotGrant() {
         attempt.shown()
         attempt.focused()

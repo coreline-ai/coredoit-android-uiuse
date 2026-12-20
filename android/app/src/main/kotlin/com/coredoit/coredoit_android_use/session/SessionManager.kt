@@ -37,6 +37,10 @@ class SessionManager(
         return session
     }
 
+    @Synchronized fun remainingMs(): Long = current()?.let {
+        (600_000L - (clock() - it.started)).coerceIn(0, 600_000)
+    } ?: 0
+
     val target: String? get() = current()?.target
     val active: Boolean get() = current() != null
     val control: Boolean get() = current()?.control == true

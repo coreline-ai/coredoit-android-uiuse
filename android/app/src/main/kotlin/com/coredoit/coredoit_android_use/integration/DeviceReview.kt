@@ -13,10 +13,11 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Only the device owner can release the specific image or approve a local action. */
-internal fun review(title: String, message: String, image: Bitmap?, valid: () -> Boolean) {
+internal fun review(title: String, message: String, image: Bitmap?, valid: () -> Boolean, repeatRegion: Boolean = false): Boolean {
     val service = ControlService.instance ?: throw Refused("not_ready")
     val main = Handler(Looper.getMainLooper())
     val done = CountDownLatch(1)
+    val repeated = AtomicBoolean()
     val allowed = AtomicBoolean()
     val closed = AtomicBoolean()
     var dialog: AlertDialog? = null
@@ -37,6 +38,14 @@ internal fun review(title: String, message: String, image: Bitmap?, valid: () ->
                         !closed.get() && ControlService.instance === service && ControlService.ready())
                 }
                 .setOnDismissListener { done.countDown() }
+            if (repeatRegion && preview != null) {
+                box.setNeutralButton("같은 영역 2장 더 허용") { owner, _ ->
+                    val ok = (owner as AlertDialog).window?.decorView?.hasWindowFocus() == true &&
+                        !closed.get() && ControlService.instance === service && ControlService.ready()
+                    repeated.set(ok)
+                    allowed.set(ok)
+                }
+            }
             if (preview != null) box.setView(ImageView(service).apply {
                 adjustViewBounds = true
                 maxHeight = service.resources.displayMetrics.heightPixels / 2
@@ -47,6 +56,7 @@ internal fun review(title: String, message: String, image: Bitmap?, valid: () ->
                 window!!.addFlags(LayoutParams.FLAG_SECURE)
                 show()
                 getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
+                if (repeatRegion) getButton(AlertDialog.BUTTON_NEUTRAL)?.filterTouchesWhenObscured = true
             }
         } catch (_: RuntimeException) { done.countDown() }
     }
@@ -54,7 +64,7 @@ internal fun review(title: String, message: String, image: Bitmap?, valid: () ->
         for (i in 1..240) {
             if (!valid()) break
             if (done.await(250, TimeUnit.MILLISECONDS)) {
-                if (allowed.get() && valid()) return
+                if (allowed.get() && valid()) return repeated.get()
                 break
             }
         }

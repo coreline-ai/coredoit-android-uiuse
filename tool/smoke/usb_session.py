@@ -1,6 +1,7 @@
 """Expose tool descriptions offline. Only an explicit connection asks for approval."""
 import contextlib
 import time
+import socket
 import http.client
 import json
 from pathlib import Path
@@ -11,6 +12,24 @@ import sys
 from mcp_smoke import VERSIONS
 
 TOOLS = json.loads(Path(__file__).with_name("android_tools.json").read_text())["tools"]
+END = dict(next(t for t in TOOLS if t["name"] == "android_status"), name="android_end_batch",
+           description="End the WHOLE private batch only after the last check. Revoke standby, session and projection.")
+READ_NAMES = {"android_status", "android_list_apps", "android_find", "android_screen", "android_wait",
+              "android_observe", "android_text_read"}
+LAUNCH_TOOLS = [
+    dict(END, name="android_status", description="Check launch-only permission and remaining time."),
+    dict(END, name="android_list_apps", description="List only locally approved launch targets."),
+    dict(END, name="android_current_app", description="Check foreground package; outside the grant only inScope=false."),
+    dict(next(t for t in TOOLS if t["name"] == "android_open_app"),
+         description="Open the exact approved package once. Verify with android_current_app, never replay."),
+    dict(name="android_find_app", description="Search the approved labels and packages. Resolve ambiguous matches first.",
+         inputSchema={"properties": {"query": {"type": "string"}}, "required": ["query"], "type": "object"}),
+    END,
+]
+VISUAL_TOOLS = json.loads(Path(__file__).with_name("visual_tools.json").read_text())
+TEXT_TOOLS = json.loads(Path(__file__).with_name("text_tools.json").read_text())
+COLLECT_NAMES = READ_NAMES | {"android_scroll", "android_collect_text", "android_collect_next", "android_collect_stop"}
+VISUAL_NAMES = READ_NAMES | {"android_open_app"} | {t["name"] for t in VISUAL_TOOLS}
 WORKFLOW = ("com.google.android.apps.nbu.files", "com.google.android.calendar",
             "com.google.android.calculator", "com.google.android.deskclock")
 SWITCH = dict(next(t for t in TOOLS if t["name"] == "android_open_app"),
@@ -38,6 +57,8 @@ def state(connected):
 
 
 APPROVAL_FAILURES = {
+    "usb_present": "지정한 기기가 Mac USB 목록에 있습니다. 무선 전용 검증을 중단했습니다.",
+    "usb_unknown": "USB 장치 목록을 안전하게 확인하지 못해 검증을 중단했습니다.",
     "private_peer": "Mac에서 같은 사설망의 Coredoit Android 기기 한 대를 확인하지 못했습니다.",
     "private_tls": "사설망 HTTPS 인증서 또는 TLS 연결을 확인하지 못했습니다.",
     "private_transport": "사설망 페어링 서버의 응답을 받지 못했습니다.",
@@ -98,21 +119,35 @@ def failure(text):
 
 
 class Session:
-    def __init__(self, grant, connect, fixture_grant=None, *, private=False, private_scope=None, workflow=False, capabilities=False):
+    def __init__(self, grant, connect, fixture_grant=None, *, private=False, private_scope=None, workflow=False, capabilities=False, batch=False, launch_only=False):
         if private_scope is not None and (
                 not private or not isinstance(private_scope, tuple) or len(private_scope) != 2
                 or not isinstance(private_scope[0], frozenset) or not private_scope[0]
-                or private_scope[1] not in ("read", "control", "browse")):
+                or private_scope[1] not in ("read", "control", "browse", "scroll", "collect")
+                or (private_scope[1] == "collect" and not batch)):
             raise ValueError("Invalid private scope")
         if workflow and private_scope != (frozenset(WORKFLOW), "control"):
             raise ValueError("Workflow requires exact private scope")
         self.tools = TOOLS + [SWITCH] if workflow else TOOLS
         # Offline clients cache tool lists. Advertise known extensions; dispatch only
         # those actually negotiated. Never pass through arbitrary server tool names.
-        self.optional = [IMAGE, SWITCH] if capabilities and not workflow else []
-        self.resume_reads = bool(capabilities and private)
+        self.optional = [IMAGE, SWITCH] + TEXT_TOOLS + VISUAL_TOOLS if capabilities and not workflow else []
+        if capabilities and private and not workflow:
+            self.optional.append(END)
+        if batch and (END not in self.optional or not private_scope or len(private_scope[0]) != 1
+                      or private_scope[1] not in ("read", "scroll", "browse", "collect")):
+            raise ValueError("Requires a single private batch scope")
+        self.launch_only = launch_only
+        if launch_only:
+            if not private or private_scope or workflow or fixture_grant or batch:
+                raise ValueError("Launch-only is a separate private profile")
+            self.tools, self.optional = LAUNCH_TOOLS, []
+        self.batch = batch or launch_only
+        self.batch_started = False
+        self.resume_reads = bool(capabilities and private and not launch_only)
         self.enabled = set()
         self.bound_status = None
+        self.bound_repeat = None
         self.workflow = workflow
         self.private_scope = private_scope
         self.private = private
@@ -123,14 +158,38 @@ class Session:
         self.client = None
         self.recover = None
         self.pinned = None
+        self.next_read = None
 
     def close(self):
         self.client = None
         self.recover = None
         self.pinned = None
+        self.next_read = None
         self.enabled.clear()
         self.bound_status = None
+        self.bound_repeat = None
         self.stack.close()
+
+    def allows(self, name):
+        if self.launch_only:
+            return any(t["name"] == name for t in LAUNCH_TOOLS)
+        if not self.batch or name == END["name"]:
+            return True
+        mode = self.private_scope[1]
+        if mode == "browse":
+            return name in VISUAL_NAMES
+        if mode == "collect":
+            return name in COLLECT_NAMES
+        return name in READ_NAMES or (mode == "scroll" and name == "android_scroll")
+
+    def finish(self):
+        try:
+            if self.batch and self.client and END["name"] in self.enabled:
+                result = self.call({"name": END["name"]}, "batch-final")
+                if result.get("isError"):
+                    print("기기 종료 미확인 · 기기에서 세션 중지 필요", file=sys.stderr)
+        finally:
+            self.close()
 
     def call(self, params, ident):
         if not isinstance(params, dict) or not isinstance(params.get("name"), str):
@@ -148,11 +207,46 @@ class Session:
         stage = "MCP 요청"
         try:
             if name == DISCONNECT["name"]:
+                if self.batch and self.client:
+                    return self.call({"name": END["name"]}, ident)
                 self.close()
                 return state(False)
             if name == STATE["name"] and not self.client:
                 return state(False)
+            # A private reader explicitly approved for the standby window may
+            # initialize a fresh, read-only MCP task. Never replay a previous RPC.
+            if (self.next_read is not None and time.monotonic() >= self.next_read
+                    and self.client and not self.recover):
+                if args != {} or name not in ("android_screen", "android_status", CONNECT["name"],
+                                              STATE["name"], END["name"]):
+                    return failure("이전 작업이 만료됐습니다. android_screen으로 새 화면을 먼저 읽으세요.")
+                stage = "반복 읽기 작업 초기화"
+                client = self.client
+                self.next_read = None
+                client.headers.pop("Mcp-Session-Id", None)
+                client.headers.pop("MCP-Protocol-Version", None)
+                init = client.request("initialize", {"protocolVersion": VERSIONS[0], "capabilities": {},
+                    "clientInfo": {"name": "Coredoit Private", "version": "1.0"}}, 1)
+                if init["protocolVersion"] not in VERSIONS or not client.headers.get("Mcp-Session-Id"):
+                    raise ValueError()
+                client.headers["MCP-Protocol-Version"] = init["protocolVersion"]
+                client.request("notifications/initialized", {})
+                listed = client.request("tools/list", {}, 2)
+                expected = {t["name"]: t["inputSchema"] for t in self.tools + self.optional
+                            if t["name"] in self.enabled}
+                if (listed.get("nextCursor") or len(listed["tools"]) != len(expected) or
+                        {t["name"]: t["inputSchema"] for t in listed["tools"]} != expected):
+                    raise ValueError()
+                check = self.call(dict(name="android_status", arguments={}), ident)
+                if check.get("isError") or self.next_read is None or self.recover:
+                    self.close()
+                    return failure("반복 읽기 권한 확인 실패")
+                if name not in ("android_screen", END["name"]):
+                    return state(True) if name == STATE["name"] else check
             if name == CONNECT["name"] and not self.client:
+                if self.batch and self.batch_started and not self.launch_only:
+                    return failure("종료된 묶음입니다. 연결 승인을 다시 요청하지 않습니다.")
+                self.batch_started = self.batch
                 stage = "Tailnet 기기 확인 및 번호 승인" if self.private else "USB 기기 확인 및 태블릿 승인"
                 token = self.grant() if scope is None else self.fixture_grant(scope)
                 stage = "승인 후 기기 재확인"
@@ -181,11 +275,11 @@ class Session:
                 self.client = client
             if name in (CONNECT["name"], STATE["name"]):
                 params = {"name": "android_status", "arguments": {}}
-            elif self.client and name not in self.enabled:
+            elif self.client and (name not in self.enabled or not self.allows(name)):
                 return failure("이 연결에서 허용되지 않은 도구입니다. android_status에서 지원 범위를 확인하세요.")
             elif not self.client:
                 return failure("먼저 android_connect로 태블릿 연결을 요청하세요.")
-            if self.recover:
+            if self.recover and name != END["name"]:
                 until, phase = self.recover
                 if time.monotonic() >= until:
                     self.close()
@@ -194,7 +288,8 @@ class Session:
                 # No pairing, cached response or blind retry of the interrupted command.
                 if self.resume_reads and phase == "status" and name == "android_screen" and args == {}:
                     check = self.call(dict(name="android_status", arguments={}), ident)
-                    if check.get("isError") or not self.client or not self.recover:
+                    if check.get("isError") or not self.client or not self.recover or time.monotonic() >= until:
+                        self.close()
                         return failure("세션 확인 실패. 중단된 작업은 재전송하지 않았습니다.")
                     phase = self.recover[1]
                 if params["name"] != "android_status" and not (
@@ -207,30 +302,75 @@ class Session:
                 return failure("전환 범위 밖의 앱입니다.")
             stage = "MCP 도구 호출"
             response = self.client.request("tools/call", params, ident)
+            if name == END["name"]:
+                self.close()
+                if response.get("isError") or json.loads(response["content"][0]["text"]).get("outcome") != "batch_revoked":
+                    return failure("기기 종료 미확인 · 재전송하지 않고 연결을 닫았습니다.")
+                return response
+            if name == "android_screenshot" and name in self.enabled and isinstance(args, dict):
+                for poll in range(32):
+                    parts = response.get("content", [])
+                    if response.get("isError") or len(parts) != 1 or parts[0].get("type") != "text":
+                        break
+                    meta = json.loads(parts[0]["text"])
+                    if (meta.get("outcome") != "pending_approval" or not args.get("snapshotId")
+                            or meta.get("frameId") != args["snapshotId"]):
+                        break
+                    time.sleep(2)
+                    response = self.client.request("tools/call", params, ident + poll + 1 if type(ident) is int else str(ident)+"-poll-"+str(poll))
             if name == "android_switch_app" and not response.get("isError"):
                 self.pinned = args["package"]
+            if self.launch_only and params["name"] == "android_status":
+                status = json.loads(response["content"][0]["text"]) if not response.get("isError") else {}
+                if (status.get("launchOnly") is not True or status.get("launchProtocol") != 1
+                        or status.get("batchProtocol") != 1 or any(status.get(k) is not False for k in (
+                            "canReadScreen", "canControl", "canScroll", "canRequestImage", "canSwitch", "canRequestActions"))):
+                    self.close()
+                    return failure("실행 전용 권한이 아닙니다. 연결을 종료했습니다.")
             if self.resume_reads and params["name"] == "android_status":
                 status = json.loads(response["content"][0]["text"]) if not response.get("isError") else {}
                 mode = tuple(status.get(k, False) for k in (
                     "canControl", "canRequestActions", "canScroll", "canSwitch", "canRequestImage"))
                 package = status.get("package")
-                if (not isinstance(package, str) or not package or any(type(v) is not bool for v in mode)
+                repeat = status.get("repeatRead", False)
+                if (type(repeat) is not bool or (self.bound_repeat is not None and self.bound_repeat != repeat)
+                        or not isinstance(package, str) or not package or any(type(v) is not bool for v in mode)
                         or not {"canControl", "canRequestActions"} <= status.keys()
                         or (self.bound_status is not None and (self.bound_status != mode or self.pinned != package))):
                     self.close()
                     return state(False) if name == STATE["name"] else failure("기기 앱 또는 권한이 달라 연결을 종료했습니다.")
-                self.pinned, self.bound_status = package, mode
+                self.pinned, self.bound_status, self.bound_repeat = package, mode, repeat
+                if repeat:
+                    remaining = status.get("taskRemainingMs")
+                    scroll_scope = bool(self.private_scope and self.private_scope[1] == "scroll")
+                    if mode != (False, False, scroll_scope, False, False) or type(remaining) is not int or not 0 < remaining <= 600000 or self.enabled - {END["name"]} != {t["name"] for t in self.tools}:
+                        raise ValueError()
+                    self.next_read = time.monotonic() + remaining / 1000
+                else:
+                    self.next_read = None
                 if self.recover:
                     self.recover = (self.recover[0], "screen")
             if self.private_scope and params["name"] == "android_status":
                 stage = "사설망 대상 앱 및 권한 검사"
                 packages, mode = self.private_scope
                 status = json.loads(response["content"][0]["text"]) if not response.get("isError") else {}
+                if self.batch and (END["name"] not in self.enabled or type(status.get("batchProtocol")) is not int
+                                   or status.get("batchProtocol") != 1
+                                   or status.get("canSwitch") or bool(status.get("canRequestImage")) != (mode == "browse")
+                                   or (mode == "collect" and (status.get("textProtocol") != 1
+                                       or not COLLECT_NAMES <= self.enabled or IMAGE["name"] in self.enabled
+                                       or "android_frame" in self.enabled))
+                                   or (mode == "browse" and (status.get("visualProtocol") != 1
+                                       or "android_frame" not in self.enabled))):
+                    self.close()
+                    return failure("묶음 종료 또는 화면 공유 범위 불일치 · 기기에서 세션을 중지하세요.")
                 if (status.get("package") not in packages or
                         (self.recover and status.get("package") != self.pinned) or
                         status.get("canControl") is not (mode == "control") or
-                        status.get("canRequestActions") is not (mode == "browse") or
-                        (mode == "browse" and status.get("canScroll") is not True)):
+                        status.get("canRequestActions") is not (mode in ("browse","collect")) or
+                        (mode in ("browse","scroll","collect") and status.get("canScroll") is not True) or
+                        (mode == "read" and status.get("canScroll",False) is not False) or
+                        (mode == "scroll" and (status.get("canRequestImage") or status.get("canSwitch")))):
                     self.close()
                     return state(False) if name == STATE["name"] else failure(
                         "지정 앱 또는 권한이 일치하지 않아 사설망 연결을 닫았습니다.")
@@ -239,7 +379,8 @@ class Session:
                     self.recover = (self.recover[0], "screen")
             if self.recover and name == "android_screen" and not response.get("isError"):
                 frame = json.loads(response["content"][0]["text"])
-                if frame.get("package") != self.pinned or not frame.get("snapshotId"):
+                if (time.monotonic() >= self.recover[0] or frame.get("package") != self.pinned
+                        or not isinstance(frame.get("snapshotId"), str) or not frame["snapshotId"]):
                     self.close()
                     return failure("복구 대상 불일치")
                 self.recover = None
@@ -258,11 +399,20 @@ class Session:
         except ApprovalFailure as failure_reason:
             self.close()
             return failure(str(failure_reason))
-        except (TimeoutError, ConnectionResetError, http.client.RemoteDisconnected):
+        except (TimeoutError, ConnectionResetError, ConnectionRefusedError, ConnectionAbortedError,
+                socket.gaierror, http.client.RemoteDisconnected):
+            if name == END["name"]:
+                self.close()
+                return failure("통신 중단 · 기기 종료 미확인. 재전송하지 않습니다.")
             # Only a previously authenticated scoped session can resume. Never replay any RPC.
             if ((self.private_scope or self.resume_reads) and self.pinned and self.client and not self.recover
                     and stage == "MCP 도구 호출" and name not in (CONNECT["name"], STATE["name"])):
                 self.recover = (time.monotonic() + 60, "status")
+                # A fresh, argument-free observation only. Recovery first checks the
+                # original device, package and scope. A second fault closes the session.
+                if self.resume_reads and name == "android_screen" and args == {}:
+                    time.sleep(0.5)
+                    return self.call({"name": "android_screen", "arguments": {}}, str(ident) + "-fresh")
                 if self.resume_reads:
                     return failure("일시 단절 · 결과 미확인. 재전송 금지. 60초 내 android_screen으로 권한과 새 화면을 확인하세요.")
                 return failure("일시 단절 · 결과 미확인. 재전송하지 말고 60초 내 android_connection_status → android_screen.")
@@ -270,13 +420,16 @@ class Session:
             return state(False) if name == STATE["name"] else failure("통신 중단. 재전송하지 않습니다.")
         except Exception:
             self.close()
+            if name == END["name"]:
+                return failure("기기 종료 미확인 · 재전송하지 않고 연결을 닫았습니다.")
             if name == STATE["name"]:
                 return state(False)
             return failure(f"{stage} 실패. 태블릿의 세션과 기기 승인을 확인하세요. 동작은 자동으로 재시도하지 않습니다.")
 
 
 def serve_offline(session):
-    with contextlib.closing(session):
+    with contextlib.ExitStack() as stack:
+        stack.callback(session.finish)
         for line in sys.stdin:
             msg = json.loads(line)
             if "id" not in msg:
@@ -297,7 +450,10 @@ def serve_offline(session):
                         "Only on user request: pair over private Tailnet HTTPS. Compare numbers on both devices.",
                         "Check private connection without opening a prompt.",
                         "Drop private credentials. Does not stop the device session."])]
-                reply["result"] = {"tools": management + session.tools + session.optional}
+                if session.batch:
+                    management[-1]["description"] = END["description"]
+                reply["result"] = {"tools": management + [t for t in session.tools + session.optional
+                                                          if session.allows(t["name"])]}
             elif method == "tools/call":
                 reply["result"] = session.call(params, msg["id"])
             elif method == "ping":

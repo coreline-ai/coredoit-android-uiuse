@@ -6,6 +6,9 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.Base64
+import com.coredoit.coredoit_android_use.integration.VisualPort
+import com.coredoit.coredoit_android_use.text.Box
+import com.coredoit.coredoit_android_use.gesture.*
 
 /** Real authenticated MCP loopback, synthetic image source. Not a device screenshot test. */
 class ImageWireTest {
@@ -36,7 +39,24 @@ class ImageWireTest {
         }
         val engine = ControlEngine(screen, { live }, { false }, pkg)
         var pending: String? = null
-        val server = LocalMcpServer(engine, image = { id ->
+        var actions = 0
+        val server = LocalMcpServer(engine, visuals = { object : VisualPort {
+            private val ticket = Once<Geometry> { 0L }
+            override fun capture(engine: ControlEngine, id: String, crop: Box?): Pair<JsonObject,ByteArray> {
+                val area = Box(0,0,640,480)
+                val snap = engine.consumeForCapture(id)
+                assertTrue(snap.screen.nodes.isEmpty())
+                ticket.issue("synthetic",Geometry(640,480,0,area,area,640,480))
+                return buildJsonObject { put("frameId","synthetic") } to jpeg.copyOf()
+            }
+            override fun act(engine: ControlEngine, key: String, action: String, args: JsonObject): JsonObject {
+                val point = ticket.claim(key).stroke(args,false)
+                assertEquals(320,point.x1)
+                assertEquals(240,point.y1)
+                actions++
+                return buildJsonObject { put("outcome","sent") }
+            }
+        } }, image = { id ->
             if (pending == id) {
                 pending = null
                 jpeg.copyOf()
@@ -70,6 +90,24 @@ class ImageWireTest {
             assertEquals(id, fresh["previousScreenId"])
             assertEquals(JsonPrimitive(false), fresh["treeChanged"])
             assertEquals(JsonPrimitive("stale_snapshot"), client.call("screenshot",args)["errorCode"])
+            val schema = generateSequence(java.io.File(System.getProperty("user.dir"))) { it.parentFile }
+                .map { it.resolve("tool/smoke/visual_tools.json") }.first { it.isFile }
+            val listed = client.rpc("tools/list","{}").getValue("tools").jsonArray.associate {
+                it.jsonObject.getValue("name").jsonPrimitive.content to it.jsonObject["inputSchema"]
+            }
+            for (tool in Json.parseToJsonElement(schema.readText()).jsonArray) {
+                val name = tool.jsonObject.getValue("name").jsonPrimitive.content
+                if (name == "android_launcher") assertFalse(name in listed)
+                else assertEquals(name,tool.jsonObject["inputSchema"],listed[name])
+            }
+            val newId = fresh.getValue("snapshotId")
+            val output = client.rpc("tools/call",
+                """{"name":"android_frame","arguments":{"snapshotId":$newId}}""").getValue("content").jsonArray
+            assertEquals(JsonPrimitive("image"),output[1].jsonObject["type"])
+            val gesture = """{"frameId":"synthetic","x":320,"y":240}"""
+            assertEquals(JsonPrimitive("sent"),client.call("tap",gesture)["outcome"])
+            assertEquals(JsonPrimitive("stale_frame"),client.call("tap",gesture)["errorCode"])
+            assertEquals(1,actions)
             live = false
             client.rpc("tools/call", query, 401)
         } finally { server.stop() }

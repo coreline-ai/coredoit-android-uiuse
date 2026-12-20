@@ -23,6 +23,7 @@ import android.os.SystemClock
 import com.coredoit.coredoit_android_use.access.ControlService
 import com.coredoit.coredoit_android_use.bridge.ControlStatus
 import com.coredoit.coredoit_android_use.mcp.LocalMcpServer
+import com.coredoit.coredoit_android_use.mcp.LaunchSession
 import com.coredoit.coredoit_android_use.access.AndroidScreenPort
 import com.coredoit.coredoit_android_use.access.PasteRule
 import com.coredoit.coredoit_android_use.engine.ControlEngine
@@ -76,7 +77,9 @@ class ControlApplication : Application() {
         append(if (control) "화면 읽기 및 제어" else "화면 읽기")
         val ext = local ?: return@buildString
         if (ext.has(Feature.BROWSE)) append(" · 스크롤 허용, 클릭·입력·실행은 매번 확인")
+        if (ext.has(Feature.TEXT)) append(" · 긴 글 및 영역 읽기, 스크롤 권한 시 연속 수집")
         if (ext.has(Feature.IMAGE)) append(" · 화면 이미지 건별 확인")
+        if (ext.has(Feature.IMAGE) && ext.has(Feature.BROWSE)) append(" · 사설 연결에서 표시된 위치 동작은 건별 확인")
         if (ext.has(Feature.SWITCH)) append("\n전환 범위: " + ext.packages.joinToString())
     }
 
@@ -119,14 +122,46 @@ class ControlApplication : Application() {
     private fun approvePrivate(number: String): String? {
         val view = tailnet.view
         if (publicMode || view.state != "connected" || !tailnet.running) return null
-        val approved = UsbApprovalProvider.prompt(number).getString("grant") ?: return null
-        if (session.token != approved || publicMode || tailnet.view !== view || !tailnet.running) return null
+        val id = epoch.get()
+        val scope = local
+        val initial = wireless
         val bytes = ByteArray(16).also(java.security.SecureRandom()::nextBytes)
         val credential = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-        if (local?.has(Feature.BROWSE) == true) actions.enable(false)
-        local?.discardImage()
-        wireless = view to credential
-        if (local?.has(Feature.BROWSE) == true && session.active) actions.enable(true)
+        val recipient = view to credential
+        fun live(token: String) = epoch.get() == id && session.token == token &&
+            !publicMode && tailnet.view === view && tailnet.running && local === scope && ControlService.ready()
+        fun rotate() {
+            if (scope?.has(Feature.BROWSE) == true) actions.enable(false)
+            scope?.discardImage()
+            wireless = recipient
+        }
+        // Only the focused, numbered private prompt may open the single pinned app.
+        // Rotate the old recipient before showing the target; never pass a package from MCP.
+        val openTarget: ((MainActivity, String) -> Boolean)? =
+            if (scope == null || Lab.restricted || Lab.usb || session.control || scope.packages.size != 1 ||
+                !(scope.has(Feature.BROWSE) || scope.has(Feature.IMAGE))) null
+            else { activity, token ->
+                runCatching {
+                    scope.serial {
+                        val pinned = checkNotNull(scope.pinned(scope.active))
+                        check(pinned.name == session.target && catalog.resolve(pinned.name) == pinned &&
+                            live(token) && wireless === initial && !session.control &&
+                            UsbApprovalProvider.foreground === activity && !activity.isFinishing &&
+                            !activity.isDestroyed && UsbApprovalProvider.dialog?.window?.decorView?.hasWindowFocus() == true)
+                        rotate()
+                        activity.startActivity(android.content.Intent.makeMainActivity(pinned.component))
+                    }
+                    live(token)
+                }.getOrDefault(false)
+            }
+        val approved = UsbApprovalProvider.prompt(number, openTarget = openTarget).getString("grant")
+        if (approved == null || !live(approved) ||
+            wireless !== (if (openTarget == null) initial else recipient)) {
+            if (wireless === recipient) stopIfCurrent(id)
+            return null
+        }
+        if (openTarget == null) rotate()
+        if (scope?.has(Feature.BROWSE) == true && session.active) actions.enable(true)
         return credential
     }
 
@@ -224,7 +259,14 @@ class ControlApplication : Application() {
             val granted = window.current() != null && ControlService.ready() && tailnet.running
             return ControlStatus(connected = ControlService.connected, active = granted,
                 control = granted && window.control, target = privateGroup?.active ?: window.target, events = activityLog.recent(),
-                networkState = (if (window.workflow) "standby_group_" else "standby_") + network.state, funnel = false, remoteActions = false)
+                networkState = (when {
+                    window.launchOnly -> "standby_launch_"
+                    window.workflow -> "standby_group_"
+                    window.scroll && window.repeatAllowed() -> "standby_scrollreader_"
+                    window.scroll -> "standby_scroll_"
+                    window.repeatAllowed() -> "standby_reader_"
+                    else -> "standby_"
+                }) + network.state, funnel = false, remoteActions = false)
         }
         val auth = if (active) currentOAuth() else null
         val pending = auth?.pending()
@@ -284,8 +326,15 @@ class ControlApplication : Application() {
     fun disconnectNetwork(callback: (Result<Unit>) -> Unit) =
         networkAction(callback) {
             check(standby == null)
-            closeNetwork()
-            if (session.active && local?.has(Feature.BROWSE) == true) actions.enable(true)
+            if (wireless != null && !publicMode && !Lab.restricted && !Lab.usb) {
+                epoch.incrementAndGet()
+                session.stop()
+                actions.enable(false)
+                closeServer()
+            } else {
+                closeNetwork()
+                if (session.active && local?.has(Feature.BROWSE) == true) actions.enable(true)
+            }
         }
 
     fun issueCode(callback: (Result<String>) -> Unit) =
@@ -381,6 +430,21 @@ class ControlApplication : Application() {
         return id.takeIf { !session.active && server == null && !publicMode && epoch.get() == id }
     }
 
+    // Invalidate the epoch immediately; allow the final JSON-RPC response to flush
+    // before tearing down its HTTPS transport. Never let delayed cleanup hit a new grant.
+    private fun finishBatch(id: Long): Boolean {
+        if (!epoch.compareAndSet(id, id + 1)) return false
+        session.stop()
+        actions.enable(false)
+        local?.discardImage()
+        if (local?.has(Feature.IMAGE) == true && android.os.Build.VERSION.SDK_INT < 34)
+            stopService(android.content.Intent(this, ProjectionService::class.java))
+        worker.schedule({
+            if (epoch.get() == id + 1) closeServer()
+        }, 750, TimeUnit.MILLISECONDS)
+        return true
+    }
+
     internal fun stopIfCurrent(id: Long): Boolean {
         if (!epoch.compareAndSet(id, id + 1)) return false
         closeSession(null)
@@ -434,7 +498,7 @@ class ControlApplication : Application() {
                 callback(Result.failure(IllegalStateException("Preparation changed")))
                 return
             }
-            waitPrivate(target, true, id, paste, workflow, callback)
+            waitPrivate(target, true, id, paste, workflow, callback = callback)
         }
         if (expected != privatePreparation()) {
             callback(Result.failure(IllegalStateException("Session changed")))
@@ -454,6 +518,7 @@ class ControlApplication : Application() {
 
     // Private waiting is deliberately separate from ordinary sessions and OAuth.
     internal fun waitPrivate(target: String, control: Boolean, idle: Long, paste: PasteRule? = null, workflow: Boolean = false,
+                             minutes: Int = if (workflow) 10 else 30, scroll: Boolean = false,
                              callback: (Result<Unit>) -> Unit) {
         if (idleEpoch() != idle || !epoch.compareAndSet(idle, idle + 1)) {
             callback(Result.failure(IllegalStateException("Session changed")))
@@ -471,7 +536,8 @@ class ControlApplication : Application() {
                     paste == null && target == Lab.group.first())
                 Lab.group.associateWith(catalog::resolve)
             }
-            val window = PrivateWindow(target, control, workflow, SystemClock::elapsedRealtime)
+            if (scroll || minutes > 30) check(!control && !workflow && !Lab.usb && !Lab.restricted)
+            val window = PrivateWindow(target, control, workflow, minutes, scroll, clock = SystemClock::elapsedRealtime)
             val port = AndroidScreenPort(target).also { it.pasteScope = paste }
             val log = ActivityLog()
             fun valid() = epoch.get() == id && standby === window && window.open() &&
@@ -500,29 +566,97 @@ class ControlApplication : Application() {
             }
             val next = LocalMcpServer(null, log, key, pair = { number ->
                 val revision = window.revision()
-                if (valid() && StandbyPrompt.ask(this, window, number, if (workflow) Lab.groupLabel else app.label, paste != null, ::valid) && valid())
-                    window.approve(revision) else null
-            }, sessionFeatures = if (workflow) ::scopedFeatures else null, sessionEngine = {
+                var ticket = revision
+                val openTarget: ((MainActivity) -> Boolean)? =
+                    if (control || workflow || Lab.restricted || Lab.usb) null else { activity ->
+                        val prepared = window.prepareOpen(revision) {
+                            check(valid() && UsbApprovalProvider.foreground === activity &&
+                                !activity.isFinishing && !activity.isDestroyed &&
+                                UsbApprovalProvider.dialog?.window?.decorView?.hasWindowFocus() == true)
+                            activity.startActivity(android.content.Intent.makeMainActivity(app.component))
+                        }
+                        if (prepared != null) ticket = prepared
+                        prepared != null
+                    }
+                val approval = if (valid()) StandbyPrompt.ask(this, window, number,
+                    if (workflow) Lab.groupLabel else app.label, paste != null, ::valid, openTarget) else null
+                if (approval != null && valid()) window.approve(ticket, approval == "repeat_read") else null
+            }, batchCloser = {
+                if (workflow || Lab.restricted || Lab.usb) null else window.current()?.let { generation ->
+                    { valid() && window.endBatch(generation) && finishBatch(id) }
+                }
+            }, beginRead = { header -> valid() && window.beginRead(header) }, sessionFeatures = if (workflow) ::scopedFeatures else null, sessionEngine = {
                 // A new grant never reactivates old MCP sessions or snapshot references.
                 val generation = window.current()
                 val read = { generation != null && valid() && window.current() == generation }
                 val write = { control && read() }
-                ControlEngine(port, read, write, target, app.label, PlatformCommands(app, write))
+                ControlEngine(port, read, write, target, app.label, PlatformCommands(app, write),
+                    taskRemaining = window::remainingMs, repeatRead = window::repeatAllowed,
+                    standbyRemaining = window::standbyMs, scrollOnly = window.scroll)
             })
-            try {
-                standby = window
-                activityLog = log
-                ControlService.bindPort(port)
-                next.start { header -> valid() && window.authorize(header) }
-                server = next
-                check(epoch.get() == id && ControlService.ready())
-                tailnet.start(key.encodedKey(), false)
-                worker.schedule({ stopIfCurrent(id) }, if (workflow) 10L else 30L, TimeUnit.MINUTES)
-                check(epoch.get() == id && ControlService.ready())
-            } catch (e: Exception) {
-                closeServer()
-                throw e
-            }
+            startStandby(id, window, log, port, next, key, ::valid)
+        }
+    }
+
+    private fun startStandby(id: Long, window: PrivateWindow, log: ActivityLog, port: AndroidScreenPort?,
+                             next: LocalMcpServer, key: BridgeProof, valid: () -> Boolean) {
+        try {
+            standby = window
+            activityLog = log
+            ControlService.bindPort(port)
+            next.start { header -> valid() && window.authorize(header) }
+            server = next
+            check(epoch.get() == id && ControlService.ready())
+            tailnet.start(key.encodedKey(), false)
+            worker.schedule({ stopIfCurrent(id) }, window.minutes.toLong(), TimeUnit.MINUTES)
+            check(epoch.get() == id && ControlService.ready())
+        } catch (e: Exception) {
+            closeServer()
+            throw e
+        }
+    }
+
+    internal fun launchChoices(savedOnly: Boolean = false, callback: (List<Pair<AppCatalog.Target, Boolean>>) -> Unit) {
+        check(BuildConfig.NETWORK_EDITION && !Lab.restricted && !Lab.usb && idleEpoch() != null)
+        catalogWorker.execute {
+            val choices = runCatching { catalog.launchChoices(savedOnly).map { it to catalog.remembered(it) } }
+                .getOrDefault(emptyList())
+            main.post { callback(choices) }
+        }
+    }
+
+    internal fun waitLaunch(targets: List<AppCatalog.Target>, idle: Long, callback: (Result<Unit>) -> Unit) {
+        val byName = targets.associateBy { it.name }
+        check(BuildConfig.NETWORK_EDITION && !Lab.restricted && !Lab.usb)
+        require(targets.size in 1..4 && byName.size == targets.size)
+        check(idleEpoch() == idle && epoch.compareAndSet(idle, idle + 1))
+        val id = idle + 1
+        networkAction(callback) {
+            fun ready() = epoch.get() == id && !publicMode && !session.active && ControlService.ready()
+            check(ready() && server == null && tailnet.view.state == "idle" && targets.all(catalog::launchValid))
+            catalog.rememberLaunch(targets)
+            val names = targets.joinToString("\n") { "${it.label} · ${it.name}" }
+            val window = PrivateWindow(names, false, minutes = 10, launchOnly = true, clock = SystemClock::elapsedRealtime)
+            val log = ActivityLog()
+            fun valid() = ready() && standby === window && window.open() &&
+                tailnet.running && tailnet.view.state == "connected"
+            val key = BridgeProof { valid() }
+            val next = LocalMcpServer(null, log, key, pair = { number ->
+                val revision = window.revision()
+                if (valid() && StandbyPrompt.ask(this, window, number, "앱 실행 전용", false, ::valid) == "approved"
+                    && valid() && targets.all(catalog::launchValid)) window.approve(revision) else null
+            }, launchSession = {
+                val generation = checkNotNull(window.current())
+                fun live() = valid() && window.current() == generation
+                LaunchSession(byName.mapValues { it.value.label },
+                    { live() && targets.all(catalog::launchValid) }, window::remainingMs,
+                    { ControlService.instance?.rootInActiveWindow?.packageName?.toString() },
+                    { pkg ->
+                        val pinned = byName.getValue(pkg)
+                        PlatformCommands(pinned) { catalog.launchValid(pinned) && live() }.open()
+                    }, { live() && window.endBatch(generation) && finishBatch(id) })
+            })
+            startStandby(id, window, log, null, next, key, ::valid)
         }
     }
 
@@ -558,10 +692,11 @@ class ControlApplication : Application() {
                     valid && epoch.get() == id
                 }
                 if (!Lab.usb && !Lab.restricted) check(features.none { it.laboratoryOnly })
+                if (Feature.TEXT in features) check(!Lab.restricted && !Lab.usb)
                 val guided = Feature.BROWSE in features
                 if (guided) {
                     check(!control && !Lab.restricted && !Lab.usb)
-                    check(features.all { it in setOf(Feature.BROWSE, Feature.SWITCH, Feature.IMAGE) })
+                    check(features.all { it in setOf(Feature.TEXT, Feature.BROWSE, Feature.SWITCH, Feature.IMAGE) })
                 } else {
                     check(control || features.none { it in setOf(Feature.SWITCH, Feature.REPEAT, Feature.AI) })
                 }
@@ -569,7 +704,10 @@ class ControlApplication : Application() {
                 val extension = if (features.isEmpty()) null else {
                     val targets = extra.associateWith(catalog::resolve) + (target to app)
                     val grant = Grant(targets.keys, features, SystemClock.elapsedRealtime() + 600_000)
-                    LocalFeatures(grant, targets, target, granted, catalog::valid, audience = {
+                    LocalFeatures(grant, targets, target, granted, catalog::valid, privateOnly = {
+                        !publicMode && !Lab.restricted && !Lab.usb &&
+                            (wireless == null || (wireless?.first === tailnet.view && tailnet.running))
+                    }, audience = {
                         when {
                             publicMode -> currentOAuth()?.accessId()
                             wireless != null -> wireless
@@ -581,7 +719,7 @@ class ControlApplication : Application() {
                         val write = { read() && session.control }
                         ControlService.bindPort(port)
                         ControlEngine(port, read, write, next.name, next.label, PlatformCommands(next, write),
-                            actions, browse = guided,
+                            actions, taskRemaining = session::remainingMs, browse = guided,
                             approvedLaunch = { valid -> PlatformCommands(next) { read() && valid() }.open() })
                     }, revoke = {
                         if (epoch.compareAndSet(id, id + 1)) worker.execute {
@@ -595,12 +733,17 @@ class ControlApplication : Application() {
                 val port = AndroidScreenPort(target)
                 if (extension == null) ControlService.bindPort(port)
                 val engine = extension?.engine ?: ControlEngine(port, granted, writable, target, app.label,
-                    PlatformCommands(app, writable), actions,
+                    PlatformCommands(app, writable), actions, taskRemaining = session::remainingMs,
                     approvedLaunch = { valid -> PlatformCommands(app) { granted() && valid() }.open() })
                 currentEngine = engine
                 activityLog = ActivityLog()
                 proof = BridgeProof { tailnet.running && granted() }
                 val next = LocalMcpServer(engine, activityLog, proof, local = extension, oauth = ::currentOAuth, pair = ::approvePrivate,
+                    batchCloser = {
+                        if (publicMode || Lab.restricted || Lab.usb) null else wireless?.let { recipient ->
+                            { !publicMode && wireless === recipient && granted() && finishBatch(id) }
+                        }
+                    },
                     inventory = { inventory.take(currentOAuth()?.accessId()) })
                 next.start { header ->
                     granted() && if (publicMode) currentOAuth()?.authorize(header) == true

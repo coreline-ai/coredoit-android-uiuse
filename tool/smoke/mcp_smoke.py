@@ -44,6 +44,7 @@ class ToolError(ValueError):
 class Client:
     def __init__(self, port, tailnet=None):
         self.host = None
+        self.check_peer = None
         if tailnet is not None:
             match = re.fullmatch(r"https://([a-z0-9-]{1,63}\.[a-z0-9-]{1,63}\.ts\.net)/mcp", tailnet)
             if not match:
@@ -60,13 +61,19 @@ class Client:
             del self.headers["Origin"]
 
     def request(self, method, params, request_id=None):
+        if self.check_peer is not None:
+            self.check_peer()
         payload = {"jsonrpc": "2.0", "method": method, "params": params}
         if request_id is not None:
             payload["id"] = request_id
+        tool = params.get("name") if method == "tools/call" else None
+        reviewed = tool in {"android_frame", "android_tap", "android_long_press", "android_swipe_at",
+                            "android_drag", "android_scroll_at", "android_text_select", "android_text_copy"}
         if self.host:
-            conn = http.client.HTTPSConnection(self.host, 443, timeout=30, context=ssl.create_default_context())
+            conn = http.client.HTTPSConnection(self.host, 443, timeout=80 if reviewed else 30, context=ssl.create_default_context())
         else:
-            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+            batch = method == "tools/call" and params.get("name") == "android_collect_next"
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=80 if reviewed else 25 if batch else 10)
         try:
             conn.request("POST", "/mcp", json.dumps(payload), self.headers)
             with conn.getresponse() as response:

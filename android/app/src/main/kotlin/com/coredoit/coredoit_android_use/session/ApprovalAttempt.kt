@@ -57,6 +57,16 @@ internal class ApprovalAttempt(
         return true
     }
 
+    /** Called only from the focused local approval button, never by an MCP command. */
+    fun approveAndOpen(value: String, launch: () -> Boolean) {
+        if (!beginStart()) {
+            fail("not_ready")
+            return
+        }
+        val opened = try { launch() } catch (_: RuntimeException) { false }
+        if (opened) grant(value) else fail("launch_failed")
+    }
+
     @Synchronized fun grant(value: String): Boolean {
         if (!active() || state !in setOf("waiting", "starting")) return false
         update("granted")

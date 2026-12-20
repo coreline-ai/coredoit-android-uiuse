@@ -136,12 +136,22 @@ open class WindowPort(
                     Info.ACTION_SCROLL_BACKWARD in supported)) add("scroll")
             }
         }
-        return Node(id, info.text?.take(MAX_TEXT)?.toString().orEmpty(),
-            info.contentDescription?.take(MAX_TEXT)?.toString().orEmpty(),
-            actions, bounds.flattenToString(), info.viewIdResourceName.orEmpty().take(MAX_TEXT))
+        val content = info.text
+        val description = info.contentDescription
+        fun short(value: CharSequence?): String {
+            val part = value?.take(MAX_TEXT)?.toString().orEmpty()
+            return if (part.lastOrNull()?.isHighSurrogate() == true) part.dropLast(1) else part
+        }
+        return Node(id, short(content),
+            short(description),
+            actions, bounds.flattenToString(), info.viewIdResourceName.orEmpty().take(MAX_TEXT),
+            (content?.length ?: 0) > MAX_TEXT || (description?.length ?: 0) > MAX_TEXT,
+            focus.masks.any { Rect.intersects(it, bounds) })
     }
 
-    private fun inspect(expected: Screen?, command: Command?, allowed: () -> Boolean): Screen {
+    private fun inspect(expected: Screen?, command: Command?, originalId: String? = null,
+                        captureText: ((String) -> Unit)? = null,
+                        selection: ((Info, () -> Boolean) -> Unit)? = null, allowed: () -> Boolean): Screen {
         if (!allowed()) throw Refused("unauthorized")
         val start = revision
         lateinit var root: Info
@@ -158,6 +168,12 @@ open class WindowPort(
                     exclusions.add(Rect().also(info::getBoundsInScreen))
                 }
                 return
+            }
+            if (id == originalId) {
+                if (node.obscured) throw Refused("unsafe_region")
+                val raw = info.text?.takeIf { it.isNotEmpty() } ?: info.contentDescription ?: ""
+                if (raw.length > 262144) throw Refused("partial_text")
+                captureText?.invoke(raw.toString())
             }
             nodes.add(node)
             if (id == command?.nodeId) target = info
@@ -186,12 +202,16 @@ open class WindowPort(
                     ?: throw Refused("stale_snapshot")
                 if (selected == null || !selected.refresh() ||
                     describe(selected, node.id, focus) != node) throw Refused("stale_snapshot")
-                if (command.action !in node.actions) throw Refused("unsupported_action")
+                if (selection == null && command.action !in node.actions) throw Refused("unsupported_action")
             }
             if (focus() != focus || start != revision) throw Refused("stale_snapshot")
             if (!allowed()) throw Refused("unauthorized")
             if (command != null && selected != null) {
-                if (command.action == "swipe") {
+                if (selection != null) {
+                    try {
+                        selection(selected) { focus() == focus && allowed() }
+                    } finally { changed() }
+                } else if (command.action == "swipe") {
                     if (truncated) throw Refused("unsafe_gesture")
                     val bounds = Rect().also(selected::getBoundsInScreen)
                     if (!bounds.intersect(focus.bounds)) throw Refused("unsafe_gesture")
@@ -265,6 +285,34 @@ open class WindowPort(
         }
     }
 
+    override fun select(expected: Screen, id: String, raw: String, start: Int, end: Int,
+                        copy: Boolean, valid: () -> Boolean) {
+        val node = expected.nodes.singleOrNull { it.id == id && !it.obscured && it.text.isNotEmpty() }
+            ?: throw Refused("invalid_node")
+        inspect(expected,Command("select","",id),selection = { info, safe ->
+            fun matches() = info.refresh() && info.isEnabled && info.text?.toString() == raw &&
+                describe(info,id,focus()) == node && safe()
+            if (!matches() || info.actionList.none { it.id == Info.ACTION_SET_SELECTION })
+                throw Refused("unsupported_action")
+            val args = Bundle().apply {
+                putInt(Info.ACTION_ARGUMENT_SELECTION_START_INT,start)
+                putInt(Info.ACTION_ARGUMENT_SELECTION_END_INT,end)
+            }
+            if (!info.performAction(Info.ACTION_SET_SELECTION,args) || !matches() ||
+                info.textSelectionStart != start || info.textSelectionEnd != end)
+                throw IllegalStateException("selection_unverified")
+            if (copy && (info.actionList.none { it.id == Info.ACTION_COPY } ||
+                    !safe() || !info.performAction(Info.ACTION_COPY)))
+                throw IllegalStateException("copy_unverified")
+        },allowed = valid)
+    }
+
+    override fun original(expected: Screen, id: String): String {
+        var result: String? = null
+        inspect(expected, null, id, { result = it }) { available() }
+        return result ?: throw Refused("invalid_node")
+    }
+
     override fun read(): Screen {
         // Android 10 can retain a freeform window after a task enters fullscreen.
         // Refresh only metadata, never retry a command or bypass the focus checks.
@@ -276,7 +324,7 @@ open class WindowPort(
 
     override fun perform(expected: Screen, command: Command, allowed: () -> Boolean): Outcome =
         try {
-            inspect(expected, command, allowed)
+            inspect(expected, command, allowed = allowed)
             Outcome("sent", inputMethod = when {
                 command.action != "type" -> null
                 pasteScope != null -> "paste"

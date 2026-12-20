@@ -76,6 +76,10 @@ object WindowCapture {
         }
     }
 
+    internal fun validate(service: AccessibilityService, snapshot: Snapshot, area: Rect, valid: () -> Boolean) {
+        if (inspect(service, snapshot, valid) != area) deny()
+    }
+
     /** Off-main only. Caller owns the returned bitmap and must recycle it. */
     fun capture(service: AccessibilityService, snapshot: Snapshot, valid: () -> Boolean): Frame {
         val area = inspect(service, snapshot, valid)
@@ -83,7 +87,7 @@ object WindowCapture {
         val pixels = ProjectionService.frame(area, valid)
         try {
             if (inspect(service, snapshot, valid) != area || !valid()) deny()
-            return Frame(snapshot, pixels)
+            return Frame(snapshot, pixels, area.left, area.top)
         } catch (e: Throwable) {
             pixels.recycle()
             throw e
@@ -110,7 +114,7 @@ object WindowCapture {
                        finally { hardware.recycle() }
             try {
                 if (!valid()) deny()
-                return Frame(snapshot, copy)
+                return Frame(snapshot, copy, area.left, area.top)
             } catch (failure: Throwable) {
                 copy.recycle()
                 throw failure

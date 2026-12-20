@@ -8,6 +8,17 @@ class SessionManagerTest {
     private val sessions = SessionManager({ it == "com.coredoit.fixture" }) { now }
     private val fixture = "com.coredoit.fixture"
 
+    @Test fun lifetimeDoesNotRenewOnRead() {
+        assertEquals(0L, sessions.remainingMs())
+        sessions.start(fixture, false)
+        assertEquals(600000L, sessions.remainingMs())
+        now += 599999
+        assertEquals(1L, sessions.remainingMs())
+        now++
+        assertEquals(0L, sessions.remainingMs())
+        assertFalse(sessions.active)
+    }
+
     @Test fun historyIsBoundedAndAcceptsOnlyKnownNames() {
         val log = ActivityLog()
         repeat(24) { log.record("screen", ActivityLog.Result.OK) }

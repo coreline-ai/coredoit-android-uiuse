@@ -7,12 +7,18 @@ plugins {
 }
 
 val networkProbeEnabled = providers.gradleProperty("coredoitNetworkProbe").orNull == "true"
+// Running Gradle directly otherwise falls back to Flutter's 1.0 (1).
+val releaseVersion = providers.fileContents(rootProject.layout.projectDirectory.file("../pubspec.yaml"))
+    .asText.map { text ->
+        Regex("""(?m)^version: ([0-9]+[.][0-9]+[.][0-9]+)[+]([1-9][0-9]*)[ \t]*$""")
+            .find(text)?.groupValues ?: error("pubspec version must be major.minor.patch+build")
+    }.get()
 val networkSource = layout.projectDirectory.dir("../../network")
 val probeLibs = layout.buildDirectory.dir("generated/coredoitNetworkProbe/jniLibs")
 
 if (networkProbeEnabled) {
     val binary = networkSource.file("build/coredoit-tsnet-android-arm64").asFile
-    val expected = "dc448eea4f1856171ca14bb90e03dfe5343d0a52dccdf1a79821e468189af42c"
+    val expected = "c5920e3de02f38370f3a3d14771d5916667af755bed140e4fef1ed78f11c430d"
     val stage = tasks.register<Sync>("stageCoredoitNetworkProbe") {
         inputs.property("expectedDigest", expected)
         inputs.file(binary)
@@ -96,8 +102,9 @@ android {
         minSdk = 29
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = flutter.targetSdkVersion
-        versionCode = flutter.versionCode
-        versionName = flutter.versionName
+        versionCode = releaseVersion[2].toInt()
+        versionName = releaseVersion[1]
+        buildConfigField("boolean", "NETWORK_EDITION", networkProbeEnabled.toString())
     }
 
     buildTypes {
@@ -137,5 +144,9 @@ dependencies {
 
 // Allow the JVM test client to send the same Origin header as the smoke CLI.
 tasks.withType<Test>().configureEach {
+    inputs.property("batchWire", System.getenv("COREDOIT_BATCH_WIRE") == "1")
+    inputs.files(rootProject.fileTree("../tool/smoke") {
+        include("batch_wire.py", "*.json", "usb_session.py", "mcp_smoke.py")
+    })
     systemProperty("sun.net.http.allowRestrictedHeaders", "true")
 }

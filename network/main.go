@@ -266,6 +266,9 @@ func serve(ctx context.Context, dir string, key []byte, public, dualOAuth bool) 
 	defer listener.Close()
 	t := &http.Transport{DialContext: verifiedDial(key), DisableCompression: true, MaxConnsPerHost: 4, ResponseHeaderTimeout: 15 * time.Second}
 	defer t.CloseIdleConnections()
+	// Private, device-reviewed MCP calls can spend 60s awaiting the owner.
+	// Keep the public and pairing transports on their separate short budgets.
+	writeTimeout := 38 * time.Second
 	route := handler(t)
 	if public {
 		route = publicHandler(t, host)
@@ -273,9 +276,11 @@ func serve(ctx context.Context, dir string, key []byte, public, dualOAuth bool) 
 		pairTransport := t.Clone()
 		pairTransport.ResponseHeaderTimeout = 33 * time.Second
 		defer pairTransport.CloseIdleConnections()
+		t.ResponseHeaderTimeout = 75 * time.Second
+		writeTimeout = 80 * time.Second
 		route = privatePair(route, pairTransport, key)
 	}
-	srv := &http.Server{Handler: route, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 38 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
+	srv := &http.Server{Handler: route, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: writeTimeout, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
 	defer srv.Close()
 	if ctx.Err() != nil {
 		return ""

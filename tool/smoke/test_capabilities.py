@@ -1,7 +1,7 @@
 import contextlib
 import json
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from usb_session import Session, IMAGE, SWITCH, TOOLS, VERSIONS
 
@@ -34,6 +34,58 @@ class CapabilityTest(unittest.TestCase):
         self.assertEqual(self.call("screenshot", snapshotId="a"), picture)
         self.assertNotIn("isError", self.call("switch_app", package="org.acme.other"))
 
+    @patch("usb_session.time.sleep")
+    def test_poll_only_same_preview(self, sleep):
+        self.open(TOOLS + [IMAGE])
+        picture = {"content": [{"type":"image"}]}
+        self.client.request.side_effect = [response(outcome="pending_approval",frameId="a"),picture]
+        self.assertEqual(self.call("screenshot",snapshotId="a"),picture)
+        sleep.assert_called_once_with(2)
+        self.assertEqual(self.client.request.call_args_list[-1].args[1],self.client.request.call_args_list[-2].args[1])
+
+    def test_renew_only_explicit_read_task_without_pair(self):
+        self.status = response(package="org.acme.notes",canControl=False,canRequestActions=False,
+                               repeatRead=True,taskRemainingMs=500000)
+        self.open(TOOLS)
+        self.session.next_read = 0
+        picture = response(package="org.acme.notes",snapshotId="fresh")
+        replies = iter([{"protocolVersion": VERSIONS[0]},None,{"tools":TOOLS},self.status,picture])
+        def rpc(method,*args):
+            if method == "initialize":
+                self.client.headers["Mcp-Session-Id"] = "new"
+            return next(replies)
+        self.client.request.side_effect = rpc
+        self.assertEqual(self.call("screen"),picture)
+        self.grant.assert_called_once()
+
+    def test_scroll_grant_is_not_a_read_or_control_grant(self):
+        self.status = response(package="org.acme.notes",canControl=False,canRequestActions=False,
+                               canScroll=True,repeatRead=True,taskRemainingMs=500000)
+        self.session.private_scope = (frozenset(["org.acme.notes"]), "read")
+        self.assertTrue(self.open(TOOLS)["isError"])
+        self.session.private_scope = (frozenset(["org.acme.notes"]), "scroll")
+        self.assertEqual(self.open(TOOLS),self.status)
+        self.assertIsNotNone(self.session.next_read)
+        self.session.close()
+        self.status = response(package="org.acme.notes",canControl=False,canRequestActions=True,canScroll=True)
+        self.assertTrue(self.open(TOOLS)["isError"])
+
+    def test_visual_actions_never_replayed(self):
+        from usb_session import VISUAL_TOOLS
+        self.open(TOOLS+[IMAGE]+VISUAL_TOOLS)
+        count = self.client.request.call_count
+        self.client.request.side_effect = TimeoutError()
+        self.assertTrue(self.call("tap",frameId="a",x=40,y=50)["isError"])
+        self.assertTrue(self.call("tap",frameId="a",x=40,y=50)["isError"])
+        self.assertEqual(count+1,self.client.request.call_count)
+
+    def test_text_schema_negotiation(self):
+        from usb_session import TEXT_TOOLS
+        self.assertEqual(self.open(TOOLS + TEXT_TOOLS), self.status)
+        self.assertIn("android_observe", self.session.enabled)
+        self.session.close()
+        self.assertTrue(self.open(TOOLS + [dict(TEXT_TOOLS[0], inputSchema={})])["isError"])
+
     def test_unknown_duplicate_and_changed_schema_fail_closed(self):
         for extra in ([dict(IMAGE, name="android_mystery")], [IMAGE, IMAGE], [dict(SWITCH, inputSchema={})]):
             self.assertTrue(self.open(TOOLS + extra)["isError"])
@@ -56,6 +108,36 @@ class CapabilityTest(unittest.TestCase):
         self.grant.assert_called_once()
         self.assertEqual([c.args[1]["name"] for c in self.client.request.call_args_list[-3:]],
                          ["android_type", "android_status", "android_screen"])
+
+    @patch("usb_session.time.sleep")
+    def test_screen_recovers_once_without_repair_or_action(self, sleep):
+        self.open(TOOLS)
+        frame = response(package="org.acme.notes", snapshotId="new")
+        self.client.request.side_effect = [ConnectionResetError(), self.status, frame]
+        self.assertEqual(self.call("screen"), frame)
+        self.assertEqual([c.args[1]["name"] for c in self.client.request.call_args_list[-3:]],
+                         ["android_screen", "android_status", "android_screen"])
+        self.grant.assert_called_once()
+        self.assertIsNone(self.session.recover)
+
+    @patch("usb_session.time.sleep")
+    def test_second_break_drops_session(self, sleep):
+        self.open(TOOLS)
+        self.client.request.side_effect = [ConnectionRefusedError(), self.status, TimeoutError()]
+        self.assertTrue(self.call("screen")["isError"])
+        self.assertIsNone(self.session.client)
+        self.grant.assert_called_once()
+
+    @patch("usb_session.time.sleep")
+    def test_repeat_read_change_at_recovery_closes_before_screen(self, sleep):
+        self.status = response(package="org.acme.notes", canControl=False, canRequestActions=False,
+                               repeatRead=True, taskRemainingMs=500000)
+        self.open(TOOLS)
+        self.client.request.side_effect = [TimeoutError(), response(
+            package="org.acme.notes", canControl=False, canRequestActions=False)]
+        self.assertTrue(self.call("screen")["isError"])
+        self.assertEqual(self.client.request.call_args.args[1]["name"], "android_status")
+        self.assertIsNone(self.session.client)
 
     def test_recovery_never_upgrades_permissions(self):
         self.open(TOOLS)

@@ -14,6 +14,10 @@ class ControlEngine(
     private val appLabel: String = target,
     private val commands: AppCommands? = null,
     private val consent: ActionConsent? = null,
+    val taskRemaining: (() -> Long)? = null,
+    val repeatRead: () -> Boolean = { false },
+    val standbyRemaining: (() -> Long)? = null,
+    private val scrollOnly: Boolean = false,
     private val browse: Boolean = false,
     private val approvedLaunch: ((() -> Boolean) -> Outcome)? = null,
 ) {
@@ -28,9 +32,24 @@ class ControlEngine(
         return Status(target, appLabel, canControl())
     }
 
-    fun canBrowse() = browse && consent?.browseGranted() == true
+    internal fun actionLease(): () -> Boolean {
+        if (!canBrowse()) throw Refused("read_only")
+        return consent?.scrollLease() ?: throw Refused("busy")
+    }
+
+    internal fun select(frame: Screen, node: String, raw: String, start: Int, end: Int,
+                        copy: Boolean, valid: () -> Boolean) = exclusive {
+        latest = null
+        val fresh = read()
+        if (fresh.truncated || fresh.copy(revision = frame.revision) != frame || !valid())
+            throw Refused("stale_snapshot")
+        port.select(fresh,node,raw,start,end,copy) { canRead() && valid() }
+    }
+
+    fun canBrowse() = (scrollOnly && canRead()) || (browse && consent?.browseGranted() == true)
     fun canRequestActions() = consent?.enabled() == true
     fun lastInput() = consent?.lastInput()
+    fun approvalRemaining() = consent?.remainingMs()
     fun actionStatus() = consent?.status()
 
     private fun checkRead() {
@@ -70,6 +89,8 @@ class ControlEngine(
             field(node.description)
             field(node.bounds)
             field(node.resource)
+            field(node.clipped.toString())
+            field(node.obscured.toString())
             field(node.actions.size.toString())
             node.actions.forEach(::field)
         }
@@ -104,6 +125,25 @@ class ControlEngine(
         } finally {
             busy.set(false)
         }
+    }
+
+    internal fun verify(id: String, nodeId: String): Screen = exclusive {
+        val ref = latest?.takeIf { it.id == id && nodeId in it.ids } ?: throw Refused("stale_snapshot")
+        val frame = read()
+        if (!ref.digest.contentEquals(fingerprint(frame))) throw Refused("stale_snapshot")
+        frame
+    }
+
+    internal fun original(id: String, node: String): String {
+        val expected = verify(id, node)
+        val value = port.original(expected, node)
+        checkRead()
+        return value
+    }
+
+    internal fun stableDigest(screen: Screen) = fingerprint(screen.copy(revision = 0)).toList()
+    internal fun assertCurrent(expected: Screen) = exclusive {
+        if (read() != expected) throw Refused("stale_snapshot")
     }
 
     fun consumeForCapture(id: String): Snapshot = exclusive { Snapshot(id, consume(id)) }
@@ -215,11 +255,19 @@ class ControlEngine(
         return outcome.copy(display = observation)
     }
 
-    fun execute(command: Command): Outcome = try {
+    internal fun awaitRevision(revision: Long, ms: Long) {
+        checkRead()
+        port.awaitChange(revision, ms)
+        checkRead()
+    }
+
+    fun execute(command: Command): Outcome = executeWhile(command) { true }
+
+    internal fun executeWhile(command: Command, active: () -> Boolean): Outcome = try {
         exclusive {
             checkRead()
             val proposal = !canControl()
-            if (proposal && (consent?.enabled() != true || command.action !in setOf("click", "type", "scroll")))
+            if (proposal && !(scrollOnly && command.action == "scroll") && (consent?.enabled() != true || command.action !in setOf("click", "type", "scroll")))
                 throw Refused("read_only")
             val expected = consume(command.snapshotId, command.nodeId)
             val node = expected.nodes.singleOrNull { it.id == command.nodeId }
@@ -234,17 +282,17 @@ class ControlEngine(
             if (!valid || command.action !in node.actions) throw Refused("invalid_action")
             if (proposal) {
                 if (expected.truncated) throw Refused("unsafe_preview")
-                if (browse && command.action == "scroll") {
-                    val lease = consent?.scrollLease() ?: throw Refused("busy")
+                if ((scrollOnly || browse) && command.action == "scroll") {
+                    val lease = if (scrollOnly) canRead else consent?.scrollLease() ?: throw Refused("busy")
                     return@exclusive try {
-                        perform(expected, command) { canRead() && lease() && !Thread.currentThread().isInterrupted }
+                        perform(expected, command) { active() && canRead() && lease() && !Thread.currentThread().isInterrupted }
                     } catch (error: Refused) { throw error }
                       catch (_: Exception) { Outcome("unknown", "delivery_failed") }
                 }
                 checkNotNull(consent).propose(command, node, target, fingerprint(expected.copy(revision = 0)))
                 return@exclusive Outcome("pending_approval")
             }
-            val allowed = { canRead() && canControl() && !Thread.currentThread().isInterrupted }
+            val allowed = { active() && canRead() && canControl() && !Thread.currentThread().isInterrupted }
             if (!allowed()) throw Refused("cancelled")
             try {
                 perform(expected, command, allowed)

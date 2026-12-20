@@ -30,6 +30,60 @@ class PrivateBridgeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             endpoint(dict(self.status, Peer={"1": self.peer, "2": self.peer}))
 
+    def test_private_name_reuse_never_sends_existing_authorization(self):
+        from unittest.mock import patch
+        from codex_private import pin_peer
+        from usb_session import ApprovalFailure
+        with self.assertRaises(ApprovalFailure):
+            pin_peer(endpoint(self.status))
+        self.status["Self"]["ID"] = "mac"
+        self.peer["ID"] = "original"
+        client = endpoint(self.status)
+        pin_peer(client)
+        self.peer["ID"] = "new"
+        with patch("codex_private.discover",return_value=endpoint(self.status)), \
+                patch("http.client.HTTPSConnection") as transport:
+            with self.assertRaises(ApprovalFailure):
+                client.request("tools/list", {}, 2)
+            transport.assert_not_called()
+
+    def test_only_original_offline_peer_can_recover(self):
+        from unittest.mock import patch
+        from codex_private import pin_peer
+        from usb_session import ApprovalFailure
+        self.status["Self"]["ID"] = "mac"
+        self.peer["ID"] = "original"
+        client = endpoint(self.status)
+        pin_peer(client)
+        self.peer["Online"] = False
+        with patch("codex_private.discover", side_effect=lambda: endpoint(self.status)), patch(
+                "http.client.HTTPSConnection") as transport:
+            with self.assertRaises(ConnectionAbortedError):
+                client.request("tools/list", {}, 1)
+            self.peer["ID"] = "other"
+            with self.assertRaises(ApprovalFailure):
+                client.request("tools/list", {}, 2)
+            transport.assert_not_called()
+
+    def test_wireless_requires_device_absent_and_inventory_valid(self):
+        import plistlib
+        from unittest.mock import patch
+        from codex_private import require_usb_absent
+        from usb_session import ApprovalFailure
+        with patch("pathlib.Path.read_text",return_value="test-1234"), patch("subprocess.run") as run:
+            run.return_value.stdout = plistlib.dumps([])
+            with self.assertRaisesRegex(ApprovalFailure,"usb_unknown"):
+                require_usb_absent("device")
+            for serial in ["test-1234","different"]:
+                root = {"IORegistryEntryChildren":[{"USB Serial Number":serial}]}
+                run.return_value.stdout = plistlib.dumps(root if serial == "test-1234" else [root])
+                if serial == "different":
+                    require_usb_absent("device")
+                else:
+                    with self.assertRaisesRegex(ApprovalFailure,"usb_present") as caught:
+                        require_usb_absent("device")
+                    self.assertNotIn(serial,str(caught.exception))
+
     def test_listing_does_not_connect(self):
         from unittest.mock import patch
         grant = Mock()

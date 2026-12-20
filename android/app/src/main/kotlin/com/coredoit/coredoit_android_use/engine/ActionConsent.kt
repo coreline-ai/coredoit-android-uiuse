@@ -18,6 +18,8 @@ class ActionConsent(private val clock: () -> Long,
     private var result: String? = null
     private var display: String? = null
 
+    @Synchronized fun remainingMs() = pending()?.let { (it.deadline - clock()).coerceAtLeast(0) }
+
     @Synchronized fun lastInput() = if (enabled()) display else null
 
     @Synchronized fun enable(value: Boolean) {

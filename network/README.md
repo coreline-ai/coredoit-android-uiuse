@@ -21,7 +21,8 @@ Apple Silicon Mac에서 Go를 전역 설치하지 않고 재현하는 방법은 
 ```
 
 - 산출물은 `build/coredoit-tsnet-android-arm64`이다. 빌드 디렉터리는 버전 관리에서 제외한다.
-- 기준 SHA-256은 `dc448eea4f1856171ca14bb90e03dfe5343d0a52dccdf1a79821e468189af42c`이다.
+- visual-v1 비공개 중계는 기기 승인 대기를 위해 응답 헤더 75초, 쓰기 80초를 허용한다. 공개 경로와 번호 페어링의 제한은 유지한다.
+- 기준 SHA-256은 `c5920e3de02f38370f3a3d14771d5916667af755bed140e4fef1ed78f11c430d`이다.
 - Android arm64 환경에서 바이너리에 `--self-test`만 전달하면 다음 한 줄을 출력하고 종료한다. 소켓, 인증, 상태 디렉터리, MCP 토큰이 필요 없다.
 
 ```text

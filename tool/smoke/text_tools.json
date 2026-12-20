@@ -1,0 +1,181 @@
+[
+  {
+    "name": "android_observe",
+    "description": "Read visible text without images. mode text/ui/delta, since=previous snapshotId for delta. format plain/compact/structured. region is left top right bottom in screen pixels. limit 1..12000.",
+    "inputSchema": {
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  {
+    "name": "android_text_read",
+    "description": "Read one long node from the latest snapshot. Pass returned cursor for more. limit 1..12000.",
+    "inputSchema": {
+      "properties": {
+        "snapshotId": {
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "snapshotId",
+        "nodeId"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "android_collect_text",
+    "description": "Start with visible descendants of an approved scroll container. direction forward/backward. Continue with collect_next. No automatic retries.",
+    "inputSchema": {
+      "properties": {
+        "snapshotId": {
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string"
+        },
+        "direction": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        },
+        "maxScrolls": {
+          "type": "integer"
+        },
+        "maxCharacters": {
+          "type": "integer"
+        },
+        "timeoutMs": {
+          "type": "integer"
+        },
+        "stopText": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "snapshotId",
+        "nodeId",
+        "direction"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "android_collect_next",
+    "description": "Advance the collection within its limits. Use the latest cursor once. Never retry interrupted scrolling.",
+    "inputSchema": {
+      "properties": {
+        "collectionId": {
+          "type": "string"
+        },
+        "cursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "collectionId",
+        "cursor"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "android_collect_stop",
+    "description": "Cancel the current collection without scrolling.",
+    "inputSchema": {
+      "properties": {
+        "collectionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "collectionId"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "android_text_select",
+    "description": "UTF-16 [start,end). Copy defaults to MCP string only. Native selection or explicit destination clipboard needs review.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "snapshotId",
+        "nodeId",
+        "start",
+        "end"
+      ],
+      "properties": {
+        "snapshotId": {
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string"
+        },
+        "start": {
+          "type": "integer"
+        },
+        "end": {
+          "type": "integer"
+        }
+      }
+    }
+  },
+  {
+    "name": "android_text_copy",
+    "description": "UTF-16 [start,end). Copy defaults to MCP string only. Native selection or explicit destination clipboard needs review.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "snapshotId",
+        "nodeId",
+        "start",
+        "end"
+      ],
+      "properties": {
+        "snapshotId": {
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string"
+        },
+        "start": {
+          "type": "integer"
+        },
+        "end": {
+          "type": "integer"
+        },
+        "destination": {
+          "type": "string"
+        }
+      }
+    }
+  }
+]

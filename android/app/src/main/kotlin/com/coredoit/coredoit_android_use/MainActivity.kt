@@ -1,6 +1,7 @@
 package com.coredoit.coredoit_android_use
 
 import com.coredoit.coredoit_android_use.advanced.Feature
+import com.coredoit.coredoit_android_use.update.ReleaseCheck
 import com.coredoit.coredoit_android_use.automation.Reminders
 import android.content.Intent
 import com.coredoit.coredoit_android_use.bridge.AppEntry
@@ -37,6 +38,8 @@ class MainActivity : FlutterActivity(), ControlApi {
 
     override fun onPause() {
         privatePrompt?.dismiss()
+        updateOffer = null
+        launchPicker = null
         preparation.take()
         if (UsbApprovalProvider.foreground === this) {
             UsbApprovalProvider.foreground = null
@@ -139,13 +142,76 @@ class MainActivity : FlutterActivity(), ControlApi {
         }
     }
 
+    private var launchPicker: Pair<Long, Map<String, com.coredoit.coredoit_android_use.session.AppCatalog.Target>>? = null
+    private var updateOffer: Pair<Long, ReleaseCheck.Offer>? = null
+
+    private fun checkUpdate(reply: io.flutter.plugin.common.MethodChannel.Result) {
+        val idle = checkNotNull(runtime.idleEpoch())
+        check(!Lab.restricted && !Lab.usb)
+        updateOffer = null
+        Thread({
+            val result = runCatching {
+                ReleaseCheck.latest(BuildConfig.VERSION_CODE, BuildConfig.NETWORK_EDITION)
+            }
+            runOnUiThread {
+                if (isDestroyed || isFinishing || !hasWindowFocus() || idle != runtime.idleEpoch() || result.isFailure) {
+                    reply.error("release_unavailable", null, null)
+                } else {
+                    val offer = result.getOrNull()
+                    updateOffer = offer?.let { idle to it }
+                    reply.success(mapOf(
+                        "current" to "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        "next" to offer?.let { "${it.version} (${it.code})" },
+                    ))
+                }
+            }
+        }, "release-check").start()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         io.flutter.plugin.common.MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
             "coredoit/local").setMethodCallHandler { call, reply ->
             try {
-                check((call.method in setOf("features", "recent") || hasWindowFocus()) && !isFinishing)
+                check((call.method in setOf("features", "recent", "recentLaunch") || hasWindowFocus()) && !isFinishing)
                 when (call.method) {
+                    "recentLaunch" -> {
+                        val idle = checkNotNull(runtime.idleEpoch())
+                        runtime.launchChoices(savedOnly = true) { choices ->
+                            // Display only. Never arm the picker or start a connection here.
+                            reply.success(if (runtime.idleEpoch() != idle) null else
+                                choices.associate { it.first.name to it.first.label })
+                        }
+                    }
+                    "launchChoices" -> {
+                        val idle = checkNotNull(runtime.idleEpoch())
+                        runtime.launchChoices { choices ->
+                            if (runtime.idleEpoch() != idle || !hasWindowFocus()) {
+                                reply.error("changed", null, null)
+                            } else {
+                                launchPicker = idle to choices.associate { it.first.name to it.first }
+                                reply.success(choices.map { (app, remembered) ->
+                                    mapOf("package" to app.name, "label" to app.label, "selected" to remembered)
+                                })
+                            }
+                        }
+                    }
+                    "waitLaunch" -> {
+                        val (idle, choices) = checkNotNull(launchPicker)
+                        launchPicker = null
+                        val apps = call.argument<List<String>>("apps")!!.map { choices.getValue(it) }
+                        runtime.waitLaunch(apps, idle) { result ->
+                            result.fold({ reply.success(null) }, { reply.error("failed", null, null) })
+                        }
+                    }
+                    "checkUpdate" -> checkUpdate(reply)
+                    "downloadUpdate" -> {
+                        val (idle, offer) = checkNotNull(updateOffer)
+                        updateOffer = null
+                        check(idle == runtime.idleEpoch())
+                        openBrowser(offer.url)
+                        reply.success(null)
+                    }
                     "features" -> reply.success(runtime.localOptions())
                     "recent" -> runtime.recent { reply.success(it) }
                     "remember" -> {
@@ -163,7 +229,9 @@ class MainActivity : FlutterActivity(), ControlApi {
                     "waitPrivate" -> {
                         val idle = checkNotNull(runtime.idleEpoch())
                         runtime.waitPrivate(call.argument<String>("target")!!,
-                            call.argument<Boolean>("control")!!, idle) { result ->
+                            call.argument<Boolean>("control")!!, idle,
+                            minutes = call.argument<Int>("minutes") ?: 30,
+                            scroll = call.argument<Boolean>("scroll") == true) { result ->
                             result.fold({ reply.success(null) }, { reply.error("failed", null, null) })
                         }
                     }

@@ -14,7 +14,7 @@ class AppCatalog(private val context: Context) {
     private fun excluded() = prefs.getStringSet("protected", emptySet()).orEmpty()
     private fun launcher() = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
 
-    private fun fixedPackages() = buildSet {
+    private fun fixedPackages(includeHomes: Boolean = true) = buildSet {
         add(context.packageName)
         add("android")
         add("com.android.systemui")
@@ -25,7 +25,10 @@ class AppCatalog(private val context: Context) {
         add("com.android.permissioncontroller")
         add("com.google.android.permissioncontroller")
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        pm.queryIntentActivities(home, 0).forEach { add(it.activityInfo.packageName) }
+        pm.queryIntentActivities(home, 0).forEach {
+            val system = it.activityInfo.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0
+            if (includeHomes || system) add(it.activityInfo.packageName)
+        }
         pm.resolveActivity(Intent(Settings.ACTION_SETTINGS), 0)?.activityInfo?.packageName?.let { add(it) }
         Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
             ?.substringBefore('/')?.let { add(it) }
@@ -61,6 +64,42 @@ class AppCatalog(private val context: Context) {
     data class Target(val component: ComponentName, val uid: Int, val updated: Long, val label: String) {
         val name get() = component.packageName
     }
+
+    // The only exception to the HOME exclusion: exported third-party LAUNCHER
+    // components, usable exclusively by the launch-only server.
+    internal fun launchChoices(savedOnly: Boolean = false): List<Target> {
+        val saved = if (savedOnly) prefs.getStringSet("launch_choices", emptySet()).orEmpty() else emptySet()
+        if (savedOnly && saved.size !in 1..4) return emptyList()
+        val names = saved.map { it.substringBefore('/') }.toSet()
+        val blocked = fixedPackages(includeHomes = false) + excluded()
+        return candidates().mapNotNull {
+            val a = it.activityInfo
+            if (savedOnly && a.packageName !in names) return@mapNotNull null
+            if (a.packageName in blocked || !a.permission.isNullOrBlank()) return@mapNotNull null
+            val info = try { pm.getPackageInfo(a.packageName, 0) }
+                catch (_: PackageManager.NameNotFoundException) { return@mapNotNull null }
+            Target(ComponentName(a.packageName, a.name), a.applicationInfo.uid, info.lastUpdateTime,
+                label(a.applicationInfo))
+        }.sortedBy { it.label.lowercase() }.let { targets ->
+            // A shortcut must never silently drop or substitute a previously chosen app.
+            if (savedOnly && targets.map { it.key() }.toSet() != saved) emptyList() else targets
+        }
+    }
+
+    private fun Target.key() = "${component.flattenToString()}:$uid:$updated"
+    internal fun remembered(target: Target) = target.key() in prefs.getStringSet("launch_choices", emptySet()).orEmpty()
+    internal fun rememberLaunch(targets: List<Target>) {
+        check(prefs.edit().putStringSet("launch_choices", targets.map { it.key() }.toSet()).commit())
+    }
+
+    internal fun launchValid(target: Target): Boolean = runCatching {
+        val name = target.name
+        val entry = candidates(name).single().activityInfo
+        val info = pm.getPackageInfo(name, 0)
+        entry.permission.isNullOrBlank() && ComponentName(entry.packageName, entry.name) == target.component &&
+            entry.applicationInfo.uid == target.uid && info.lastUpdateTime == target.updated &&
+            name !in excluded() && name !in fixedPackages(includeHomes = false)
+    }.getOrDefault(false)
 
     fun resolve(name: String): Target {
         require(name.isNotBlank() && name !in fixedPackages() && name !in excluded())

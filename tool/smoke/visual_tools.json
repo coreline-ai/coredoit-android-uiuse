@@ -1,0 +1,177 @@
+[
+  {
+    "name": "android_frame",
+    "description": "Device-reviewed JPEG with geometry. Optional region in screen pixels: left top right bottom.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "snapshotId"
+      ],
+      "properties": {
+        "snapshotId": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "name": "android_tap",
+    "description": "Request one device-reviewed tap in android_frame JPEG pixels. Single use; never retry. Observe again. Optional count 1 or 2.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "frameId",
+        "x",
+        "y"
+      ],
+      "properties": {
+        "frameId": {
+          "type": "string"
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "count": {
+          "type": "integer"
+        }
+      }
+    }
+  },
+  {
+    "name": "android_long_press",
+    "description": "Request one device-reviewed long_press in android_frame JPEG pixels. Single use; never retry. Observe again.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "frameId",
+        "x",
+        "y"
+      ],
+      "properties": {
+        "frameId": {
+          "type": "string"
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        }
+      }
+    }
+  },
+  {
+    "name": "android_drag",
+    "description": "Request one device-reviewed drag in android_frame JPEG pixels. Single use; never retry. Observe again.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "frameId",
+        "x",
+        "y",
+        "endX",
+        "endY"
+      ],
+      "properties": {
+        "frameId": {
+          "type": "string"
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "endX": {
+          "type": "integer"
+        },
+        "endY": {
+          "type": "integer"
+        }
+      }
+    }
+  },
+  {
+    "name": "android_swipe_at",
+    "description": "Request one device-reviewed swipe_at in android_frame JPEG pixels. Single use; never retry. Observe again.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "frameId",
+        "x",
+        "y",
+        "endX",
+        "endY"
+      ],
+      "properties": {
+        "frameId": {
+          "type": "string"
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "endX": {
+          "type": "integer"
+        },
+        "endY": {
+          "type": "integer"
+        }
+      }
+    }
+  },
+  {
+    "name": "android_launcher",
+    "description": "Verified device-approved launch targets only. Not the home screen. Launch by package, never by unverified icon.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    }
+  },
+  {
+    "name": "android_scroll_at",
+    "description": "Scroll by finger direction and distance in JPEG pixels. One approval. Never replay.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "frameId",
+        "x",
+        "y",
+        "direction",
+        "distance"
+      ],
+      "properties": {
+        "frameId": {
+          "type": "string"
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "up",
+            "down",
+            "left",
+            "right"
+          ]
+        },
+        "distance": {
+          "type": "integer"
+        }
+      }
+    }
+  }
+]

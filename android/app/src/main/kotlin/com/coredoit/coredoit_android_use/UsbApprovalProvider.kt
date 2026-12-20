@@ -103,7 +103,9 @@ class UsbApprovalProvider : ContentProvider() {
             }, idle = req.epoch)
         }
 
-        fun prompt(number: String?, extended: Boolean = false): Bundle {
+        fun prompt(number: String?, extended: Boolean = false,
+                   openTarget: ((MainActivity, String) -> Boolean)? = null): Bundle {
+            require(openTarget == null || number != null)
             if (!busy.compareAndSet(false, true)) return denied("busy")
             val activity = foreground
             if (activity == null) {
@@ -144,14 +146,15 @@ class UsbApprovalProvider : ContentProvider() {
                 val confirm = when (req?.control) {
                     true -> "제어 승인"
                     false -> "읽기 승인 및 열기"
-                    null -> "연결 승인"
+                    null -> if (openTarget == null) "연결 승인" else "승인하고 앱 열기"
                 }
                 var starting = false
                 val hint = if (number == null) "직접 Codex에서 요청한 경우에만 승인하세요. 디버깅 컴퓨터의 프로그램은 식별할 수 없습니다."
                     else "사설망 연결 번호  $number\n요청한 컴퓨터의 번호와 같은 경우에만 승인하세요."
+                val launchHint = if (openTarget == null) "" else "\n승인하면 선택한 앱이 열립니다. 이미지와 동작은 기존 확인 범위를 유지합니다."
                 val box = AlertDialog.Builder(activity)
                     .setTitle(title)
-                    .setMessage("대상 앱  $target\n권한  $scope\n\n$hint\n최대 10분 · 세션 중지 시 연결이 종료됩니다.")
+                    .setMessage("대상 앱  $target\n권한  $scope$launchHint\n\n$hint\n최대 10분 · 세션 중지 시 연결이 종료됩니다.")
                     .setNegativeButton("거절") { _, _ -> attempt.fail("declined") }
                     .setPositiveButton(confirm) { _, _ ->
                         if (prompt?.window?.decorView?.hasWindowFocus() != true) {
@@ -167,7 +170,10 @@ class UsbApprovalProvider : ContentProvider() {
                         val now = app.status(true)
                         if (token != null && foreground === activity && now.token == token && now.funnel != true &&
                             now.target == state.target && now.control == state.control &&
-                            ControlService.ready()) attempt.grant(token) else attempt.fail("session_changed")
+                            ControlService.ready()) {
+                            if (openTarget == null) attempt.grant(token)
+                            else attempt.approveAndOpen(token) { openTarget(activity, token) }
+                        } else attempt.fail("session_changed")
                     }.create()
                 prompt = box
                 dialog = box

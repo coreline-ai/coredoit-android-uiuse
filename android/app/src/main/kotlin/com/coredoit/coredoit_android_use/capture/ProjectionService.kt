@@ -55,7 +55,7 @@ class ProjectionService : Service() {
             val note = Notification.Builder(this, channel)
                 .setSmallIcon(android.R.drawable.ic_menu_camera)
                 .setContentTitle("Coredoit · 화면 공유 대기")
-                .setContentText("요청할 때만 캡처하며, 확인한 이미지만 전송합니다.")
+                .setContentText("허용한 범위에서 요청 시에만 캡처합니다. 중지하면 묶음 전체가 종료됩니다.")
                 .addAction(Notification.Action.Builder(null, "세션 중지", stop).build())
                 .setOngoing(true).build()
             startForeground(2819, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
