@@ -253,9 +253,13 @@ internal fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog 
                     val valid = { lease() && local.actionOwner() == actionOwner && local.engine === this }
                     if (!valid() || part.length > 300 || part.any { it.category == CharCategory.FORMAT || it.isISOControl() && it != '\n' })
                         throw Refused("unsafe_preview")
-                    review(if (copying) "클립보드 덮어쓰기" else "텍스트 선택",
-                        frame.packageName+" · "+start+"–"+end+"\n「"+part+"」",null,valid)
-                    Thread.sleep(250)
+                    // Autonomous mode selects inside the chosen app without a prompt, like a tap.
+                    // Overwriting the shared clipboard reaches other apps and still asks.
+                    if (copying || !local.autonomous()) {
+                        review(if (copying) "클립보드 덮어쓰기" else "텍스트 선택",
+                            frame.packageName+" · "+start+"–"+end+"\n「"+part+"」",null,valid)
+                        Thread.sleep(250)
+                    }
                     select(frame,node,raw,start,end,copying,valid)
                     ensure(this)
                     result(buildJsonObject { put("selection","verified"); put("copy",if (copying) "sent_unverified" else "not_requested") })

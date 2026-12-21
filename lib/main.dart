@@ -833,7 +833,7 @@ class _DashboardState extends State<_Dashboard> {
               contentPadding: EdgeInsets.zero,
               title: const Text('확인 없이 실행 (자율 모드)'),
               subtitle: const Text(
-                '이 앱에서 AI의 클릭·입력·스크롤·화면 이미지·위치 탭을 매번 묻지 않고 바로 실행합니다. 연결 승인은 한 번 필요합니다. 결제·전송·삭제가 가능한 앱에는 쓰지 마세요.',
+                '이 앱에서 AI의 클릭·입력·스크롤·텍스트 선택·화면 이미지·위치 탭을 매번 묻지 않고 바로 실행합니다. 연결 승인은 한 번, 클립보드 덮어쓰기는 매번 확인합니다. 결제·전송·삭제가 가능한 앱에는 쓰지 마세요.',
               ),
               value: _autonomous,
               onChanged: !enabled
@@ -920,26 +920,46 @@ class _DashboardState extends State<_Dashboard> {
               value: _recent == package,
               onChanged: !enabled ? null : (v) => _remember(v ? package : null),
             ),
-            Choice(
-              _autonomous
-                  ? '자율 모드로 시작'
-                  : _browse
-                  ? '탐색 허용하고 시작'
-                  : '읽기 전용으로 시작',
-              Icons.play_arrow,
-              highlight: true,
-              onPressed: canStart ? _guidedStart : null,
-            ),
-            if (network == 'idle') ...[
-              const SizedBox(height: 12),
-              const Text(
-                '같은 사설망에서만 연결합니다. 번호가 같고 ‘승인하고 앱 열기’가 보이면 한 번 눌러 선택한 앱으로 이동하세요.',
-              ),
+            // External AI clients reach an autonomous session over the private network;
+            // the local start only serves a USB-connected computer.
+            if (_autonomous && network == 'idle') ...[
               Choice(
-                '이 설정으로 사설망 시작',
+                '자율 모드로 시작 (사설망)',
                 Icons.wifi,
+                highlight: true,
                 onPressed: canStart ? () => _guidedStart(private: true) : null,
               ),
+              const SizedBox(height: 12),
+              const Text(
+                '외부 AI가 같은 사설망으로 연결합니다. 연결 번호가 컴퓨터와 같으면 30초 안에 ‘승인하고 앱 열기’를 누르세요.',
+              ),
+              Choice(
+                'USB 연결로 시작',
+                Icons.usb,
+                onPressed: canStart ? _guidedStart : null,
+              ),
+            ] else ...[
+              Choice(
+                _autonomous
+                    ? '자율 모드로 시작'
+                    : _browse
+                    ? '탐색 허용하고 시작'
+                    : '읽기 전용으로 시작',
+                Icons.play_arrow,
+                highlight: true,
+                onPressed: canStart ? _guidedStart : null,
+              ),
+              if (network == 'idle') ...[
+                const SizedBox(height: 12),
+                const Text(
+                  '같은 사설망에서만 연결합니다. 번호가 같고 ‘승인하고 앱 열기’가 보이면 한 번 눌러 선택한 앱으로 이동하세요.',
+                ),
+                Choice(
+                  '이 설정으로 사설망 시작',
+                  Icons.wifi,
+                  onPressed: canStart ? () => _guidedStart(private: true) : null,
+                ),
+              ],
             ],
             if (network == 'idle' && !_autonomous && !_browse && !_image && !_text)
               Choice(

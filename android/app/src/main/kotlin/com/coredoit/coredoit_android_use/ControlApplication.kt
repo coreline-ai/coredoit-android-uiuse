@@ -135,17 +135,19 @@ class ControlApplication : Application() {
             scope?.discardImage()
             wireless = recipient
         }
-        // Only the focused, numbered private prompt may open the single pinned app.
+        // Only the focused, numbered private prompt may open the user's selected app.
         // Rotate the old recipient before showing the target; never pass a package from MCP.
+        // Full control (autonomous mode) may open any of its apps anyway, so it opens the
+        // selected one here too; other sessions keep the single-app, browse-or-image limit.
         val openTarget: ((MainActivity, String) -> Boolean)? =
-            if (scope == null || Lab.restricted || Lab.usb || session.control || scope.packages.size != 1 ||
-                !(scope.has(Feature.BROWSE) || scope.has(Feature.IMAGE))) null
+            if (scope == null || Lab.restricted || Lab.usb || (!session.control && (scope.packages.size != 1 ||
+                !(scope.has(Feature.BROWSE) || scope.has(Feature.IMAGE))))) null
             else { activity, token ->
                 runCatching {
                     scope.serial {
                         val pinned = checkNotNull(scope.pinned(scope.active))
                         check(pinned.name == session.target && catalog.resolve(pinned.name) == pinned &&
-                            live(token) && wireless === initial && !session.control &&
+                            live(token) && wireless === initial &&
                             UsbApprovalProvider.foreground === activity && !activity.isFinishing &&
                             !activity.isDestroyed && UsbApprovalProvider.dialog?.window?.decorView?.hasWindowFocus() == true)
                         rotate()
