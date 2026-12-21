@@ -40,13 +40,14 @@ internal object StandbyPrompt {
                     text = "이 연결로 같은 앱의 위 권한 반복 허용 · 대기 종료까지 최대 ${window.minutes}분, 작업당 10분. 화면을 끄면 종료"
                     isChecked = false
                     filterTouchesWhenObscured = true
+                    CoredoitStyle.checkbox(this)
                 }
             val confirm = if (window.launchOnly) "실행 전용 승인" else if (openTarget == null) "연결 승인" else "승인하고 앱 열기"
             val opening = if (openTarget == null) "" else "\n승인하면 선택한 앱이 열립니다. 반복 갱신 시에는 다시 열지 않습니다."
-            val dialog = AlertDialog.Builder(activity)
+            val dialog = AlertDialog.Builder(activity, CoredoitStyle.THEME)
                 .apply { if (repeated != null) setView(repeated) }
                 .setTitle("$label · 사설망 연결 승인")
-                .setMessage("대상: ${window.target}\n권한: $scope · 최대 10분$warning$opening\n\n연결 번호  $number\n직접 요청하고 컴퓨터와 번호가 같을 때만 승인하세요. 승인하면 기존 연결은 종료됩니다.")
+                .setMessage(CoredoitStyle.emphasize("대상: ${window.target}\n권한: $scope · 최대 10분$warning$opening\n\n연결 번호  $number\n직접 요청하고 컴퓨터와 번호가 같을 때만 승인하세요. 승인하면 기존 연결은 종료됩니다.", number))
                 .setNegativeButton("거절") { _, _ -> attempt.fail("declined") }
                 .setPositiveButton(confirm) { _, _ ->
                     if (UsbApprovalProvider.foreground === activity &&
@@ -63,6 +64,7 @@ internal object StandbyPrompt {
             dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             try {
                 dialog.show()
+                CoredoitStyle.apply(dialog)
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
                 attempt.shown()
                 fun tick() {

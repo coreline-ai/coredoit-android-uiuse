@@ -30,7 +30,7 @@ internal fun review(title: String, message: String, image: Bitmap?, valid: () ->
             return@post
         }
         try {
-            val box = AlertDialog.Builder(service, android.R.style.Theme_Material_Dialog_Alert)
+            val box = AlertDialog.Builder(service, com.coredoit.coredoit_android_use.CoredoitStyle.THEME)
                 .setTitle(title).setMessage(message)
                 .setNegativeButton("거절", null)
                 .setPositiveButton("이번 한 번 허용") { owner, _ ->
@@ -55,6 +55,7 @@ internal fun review(title: String, message: String, image: Bitmap?, valid: () ->
                 window!!.setType(LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
                 window!!.addFlags(LayoutParams.FLAG_SECURE)
                 show()
+                com.coredoit.coredoit_android_use.CoredoitStyle.apply(this)
                 getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
                 if (repeatRegion) getButton(AlertDialog.BUTTON_NEUTRAL)?.filterTouchesWhenObscured = true
             }

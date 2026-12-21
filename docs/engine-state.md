@@ -1,6 +1,6 @@
 # 작업 재개 지점
 
-[변경 판단 기준](../AGENTS.md) · 기준 main `ecd0aae` · 앱 버전 0.2.1+4 · 갱신 2026-12-21
+[변경 판단 기준](../AGENTS.md) · 기준 main `2bc0077` + 미커밋 변경(자율 모드·창 디자인·F6–F10) · 앱 버전 0.2.1+4 · 갱신 2026-12-21 16:30
 
 **목표:** 외부 AI 서비스에 MCP로 연결만 하면, AI가 MCP 도구로 Android를 컴퓨터 유즈처럼 스스로 사용한다. Android는 허용된 앱을 관찰하고, 권한과 최신 화면을 검사한 뒤 요청받은 동작을 실행한다. 다음 동작과 업무 완료는 외부 AI가 판단한다. 이전 인계 기록 원문은 [보관본](engine-history.md)에 있다.
 
@@ -11,6 +11,8 @@
 - 12/21 12:28 Phase 1 착수(사용자 요청, 연결된 K8). K8에 일반 네트워크판 0.2.1+4를 ADB로 설치만 했다(준비 단계, 실증 아님). Mac에 Tailscale이 없어 막혔다가, 13:00 공식 설치 파일(1.106.7, 서명·공증·해시 확인)로 사용자가 설치·로그인해 해소했다. 사설망 브리지(`--batch`, 계산기, USB 분리 요구)는 오프라인 목록까지 확인했다. 기기 MCP 도구 호출은 아직 0건이다.
 - 13:34·13:48 K8 연결 승인 성공, `android_status`·`android_list_apps`·`android_screen` A 등급 확인. 이후 요청은 401: **K8이 마지막 터치 약 30초 뒤 다시 잠기고(보안 잠금, 충전 중 화면 유지와 별개), 엔진은 잠금 상태에서 응답하지 않는 설계**라서다. 12/21 13:54 사용자 허락으로 K8 `screen_off_timeout`을 30000 → 600000(10분)으로 ADB 변경했고, 14:46 시험 종료 후 30000으로 되돌렸다.
 - 14:20 결함 수정 fix1(F1 Android 14 가장자리 시스템 표시줄 잘라내기, F2 같은 앱 팝업 창 읽기, F3 wait 설명 일치, F4 도구 설명, F5 브리지 401 표시) → `build/distributions/v0.2.1-b4-k8-fix1/`(`6c0c5f4b…`) K8 설치. 14:28·14:44 두 세션으로 실기기 재검증. 상세는 [계획 Phase 1](../dev-plan/implement_20261221_113650.md#phase-1-mcp-도구-실동작-검증-p0).
+- 14:50–16:04 Phase 2 과제 1–3 실기기 수행(계산기 3/3, 이미지 탭 2/2, 시계 설정 목록 2/2). 사용자 결정: **승인 창이 뜨면 프로젝트 의미가 없다** → 연결 승인(번호 대조, 인증)만 세션당 1회 남기고, 간편 화면에 **자율 모드**(전체 제어 + 이미지, 동작·이미지·위치 승인 없음)를 추가했다(A1). 남는 기기 창은 앱 팔레트로 통일했다(D1). 결함 F6(이름 없는 항목 승인 문구)·F7(전환 직후 덮는 창)·F8(커서 깜박임으로 좌표 탭 거부)·F10(`collect_stop`) 수정·기기 확인. 상세는 [계획 Phase 2](../dev-plan/implement_20261221_113650.md).
+- 16:20–16:52 F9(`collect_next`) 진단·수정 3회: fix5 찢어진 읽기·목록 끝, fix6 접히는 제목 막대(목록 위치·크기 변화)·스크롤 뒤 변경을 부분 결과로·스크롤 불가 방향은 `end`, fix7 경계에 걸린 행의 이동량·앱이 남긴 낡은 묶음 설명 제외. fix5·fix6은 자율 모드 실기기에서 각각 다음 원인을 찾았고(승인 대기 0회), fix7(`7b62d561…`) K8 설치 후 기기 확인이 남았다.
 - 실험판 실증과 K8 스크립트 결과는 A 등급(일반판 실기기 + 실제 MCP 호출 + 재관찰 대조)으로 세지 않는다.
 
 ## 도구 실동작 근거 · 2026-12-21
@@ -19,7 +21,8 @@
 |---|---|
 | A · 일반판 실기기 MCP (P11 Android 10, Codex 사설망) | `android_status`, `android_screen`, `android_frame`, `android_tap`, `android_click`(탐색 건별 승인) |
 | A · K8 Android 14 (Claude Code 사설망, 12/21, fix1 빌드) | 기본 13개 전부(`status`·`list_apps`·`screen`·`find`·`wait`·`open_app`·`click`·`long_click`(전달만)·`type`·`scroll`·`swipe`·`back`·`home`), `end_batch`, `launcher`, `switch_app`, `screenshot`, `frame`, `tap`, `observe`(plain·ui·delta), `text_read`, `text_copy`(mcp) |
-| K8 미확인 | `collect_text/next/stop`, `text_select`, `long_press`·`drag`·`swipe_at`·`scroll_at`, 실행 전용 표면, `long_click`의 눈에 보이는 결과 |
+| A · K8 자율 모드 (12/21, fix3·fix4) | 승인 창 0회(ADB 창 포커스 기록 대조)로 노드 클릭·`screenshot`·`switch_app`·`frame`→`tap`. 계산기 전체 화면 JPEG만 보고 좌표 탭 10/10. `collect_text` 시작·`collect_stop`(`not_active`) |
+| K8 미확인 | `collect_next`(fix5 확인 대기), `text_select`, `long_press`·`drag`·`swipe_at`·`scroll_at`, 실행 전용 표면, `long_click`의 눈에 보이는 결과 |
 | B · 실험판 실기기 기록만 | `android_list_apps`, `android_open_app`, `android_type`, `android_back`, `android_switch_app`, 전체 제어의 즉시 클릭·입력 |
 | C · 자동·계측·합성 테스트만 | `android_find`, `android_wait`, `android_home`, `android_long_click`, `android_scroll`, `android_swipe`, `android_screenshot`(12/19 실기기 시도 미수신), 텍스트 확장 7개, `android_long_press`, `android_drag`, `android_swipe_at`, `android_scroll_at`, `android_launcher`, `android_end_batch`, 실행 전용 도구 |
 
@@ -27,20 +30,18 @@ K8(Android 14)에서는 A 등급 도구도 다시 확인한다. 도구별 확인
 
 ## 목표 대비 핵심 차이
 
-- 이미지는 모든 모드에서 장마다, 좌표 동작은 건마다 기기 승인이 필요하다. 탐색과 전체 제어는 함께 켤 수 없고, 전체 제어에는 좌표 도구가 없다. 지금은 “이미지 → 좌표 탭” 루프를 사람의 승인 없이 이어 갈 수 없다. Phase 2 전에 승인 단위를 사용자가 결정한다.
+- 자율 모드에서는 연결 승인 1회 뒤 이미지 → 좌표 탭 → 재관찰 루프가 사람의 승인 없이 이어진다(K8 확인). 탐색 모드는 동작·이미지·위치를 건마다 승인한다. 두 모드는 함께 켤 수 없다. 대상 앱 한정, 민감 노드·덮는 창·낡은 화면·잠금·화면 꺼짐·10분 제한 검사는 자율 모드에도 그대로다.
 - 외부 AI 서비스 직접 연결(공개 OAuth)은 한 앱, 읽기 기본, 건별 승인이며 좌표 동작과 앱 전환이 없다. 컴퓨터 유즈형 사용에 가장 좁은 경로다. 확장은 Phase 3 이후 별도 권한 검토로 정한다.
 
-## 재개 지점 · Phase 1 착수 전 확인
+## 재개 지점 · F9 기기 확인 → Phase 2 남은 과제
 
-| 항목 | 현재 상태 | 착수 조건 |
+| 항목 | 현재 상태 | 다음 |
 |---|---|---|
-| 사용자 동의 | 12/21 Phase 1 진행 요청(연결된 K8) | 기기에서 앱 승인·번호 승인은 매번 사용자가 직접 한다 |
-| 기기 | K8 IM-H842 · API 34 · arm64. ADB 5041, `.codex/k8-serial` 일치. **0.2.1+4 설치 완료**(0.1.0에서 데이터 유지 업데이트, 같은 서명), 설치본 해시가 빌드와 일치, 접근성 설정 유지 | 앱에서 접근성 연결 표시 확인 |
-| APK | `build/distributions/v0.2.1-b4-k8/` (SHA256SUMS). tsnet 실행 파일을 Go 1.27.5로 재빌드해 기대 해시 `c5920e3d…` 일치. 단위 테스트 135건 통과(3건은 환경 변수 필요로 건너뜀) | 완료 |
-| Mac 사설망 | Tailscale 1.106.7 설치, Running·온라인. 같은 tailnet에 Coredoit Android 등록 2대(오프라인) | K8 대기 시작 시 온라인 1대만 있어야 함 |
-| 외부 AI 클라이언트 | Claude Code(이 대화)가 사설망 브리지 stdio에 요청을 한 건씩 보내는 방식으로 준비. 번호 표시기는 scratchpad에서 컴파일만 함 | 사용자가 Codex 또는 Claude Code를 고른다. 전체 도구를 다루려면 [사설망 브리지](../tool/smoke/README.md#어떤-브리지를-쓰나)가 필요하다(공개 OAuth는 도구 표면이 좁음). 등록 후 새 대화에서 tools/list와 `android_status` 확인. 도구가 없으면 연결 차단으로 기록 |
-| 검증 묶음 | 미결정 | 읽기 → 탐색(+텍스트) → 이미지(탐색 + 이미지 공유) → 전체 제어(선택). 묶음마다 별도 승인·세션. 탐색과 전체 제어는 함께 켤 수 없다. 승인 횟수를 센다 |
-| 화면 이미지 경로 | K8은 Android 14라 창 캡처를 쓴다. 실기기 이미지는 Android 10(P11, MediaProjection)에서만 확인함 | Phase 1 이미지 묶음이 K8 창 캡처의 첫 실기기 확인이 된다 |
+| 코드 | 20개 파일 미커밋(main `2bc0077` 위). 작업 패치는 scratchpad `backup/`에도 둠 | 커밋은 사용자 요청이 있을 때만 |
+| 기기 | K8 IM-H842 · API 34. ADB 5041, `.codex/k8-serial` 일치. **fix7 설치**(`build/distributions/v0.2.1-b4-k8-fix7/`, 설치본 해시 일치), 접근성 연결 유지, 화면 꺼짐 30초(원래 값) | 시험 중에만 사용자 허락으로 10분, 끝나면 30초로 되돌림 |
+| 사설망 | Mac Tailscale 1.106.7 Running. 브리지는 `tool/smoke/codex_private.py`, 요청은 Claude Code가 한 건씩 보냄 | 세션마다 새 브리지. 연결 전 Coredoit 앱을 앞으로 |
+| F9 확인 | fix7 단위 테스트로 재현·수정 확인, 기기 미확인 | 시계를 고르고 자율 모드 + 텍스트 읽기 확장 + 앱 전환을 켠 뒤 **"이 설정으로 사설망 시작"**(“자율 모드로 시작”은 사설망을 쓰지 않음). 연결 뒤 `open_app` → 설정 목록 위→아래·아래→위 수집이 오류·중복 없이 `end`까지, 두 결과 일치 |
+| Phase 2 남은 과제 | 미착수 | 실패 주입, `text_select`, 좌표 변형(`long_press`·`drag`·`swipe_at`·`scroll_at`), 실행 전용 표면, README의 자율 모드 안내, 자율 모드에서 시작 버튼 두 개(사설망 여부)가 헷갈리는 문제 |
 
 ## 반복 금지
 
@@ -67,6 +68,7 @@ K8(Android 14)에서는 A 등급 도구도 다시 확인한다. 도구별 확인
 
 - 12/20 실행 전용 단축 빌드: Flutter 분석·44건, Android 단위 132건, BatchBridgeTest 3건 통과.
 - 12/21 재실행: `engine_guard` 통과, `tool/smoke` 95건과 `test_engine_guard` 5건 통과. 네트워크판 빌드 때 Go 테스트와 Android 단위 테스트 135건 통과(3건 건너뜀). Flutter 분석·위젯 테스트는 실행하지 않았다.
+- 12/21 fix7: Android 단위 152건, BatchBridgeTest 3건(`COREDOIT_BATCH_WIRE=1`), `tool/smoke` 96건, Flutter 분석·위젯 45건, `engine_guard` 통과.
 - 테스트 통과 수를 제품 완성률이나 실사용 성공으로 환산하지 않는다.
 
 ## 아직 안 되는 일

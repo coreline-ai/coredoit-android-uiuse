@@ -152,9 +152,9 @@ class UsbApprovalProvider : ContentProvider() {
                 val hint = if (number == null) "직접 Codex에서 요청한 경우에만 승인하세요. 디버깅 컴퓨터의 프로그램은 식별할 수 없습니다."
                     else "사설망 연결 번호  $number\n요청한 컴퓨터의 번호와 같은 경우에만 승인하세요."
                 val launchHint = if (openTarget == null) "" else "\n승인하면 선택한 앱이 열립니다. 이미지와 동작은 기존 확인 범위를 유지합니다."
-                val box = AlertDialog.Builder(activity)
+                val box = AlertDialog.Builder(activity, CoredoitStyle.THEME)
                     .setTitle(title)
-                    .setMessage("대상 앱  $target\n권한  $scope$launchHint\n\n$hint\n최대 10분 · 세션 중지 시 연결이 종료됩니다.")
+                    .setMessage(CoredoitStyle.emphasize("대상 앱  $target\n권한  $scope$launchHint\n\n$hint\n최대 10분 · 세션 중지 시 연결이 종료됩니다.", number ?: ""))
                     .setNegativeButton("거절") { _, _ -> attempt.fail("declined") }
                     .setPositiveButton(confirm) { _, _ ->
                         if (prompt?.window?.decorView?.hasWindowFocus() != true) {
@@ -185,6 +185,7 @@ class UsbApprovalProvider : ContentProvider() {
                     WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 try {
                     box.show()
+                    CoredoitStyle.apply(box)
                     box.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
                     attempt.shown()
                     val decor = box.window!!.decorView

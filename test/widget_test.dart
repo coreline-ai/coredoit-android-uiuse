@@ -380,6 +380,35 @@ void main() {
     expect(api.active, isFalse);
   });
 
+  testWidgets('autonomous mode starts full control with images, never browse', (
+    tester,
+  ) async {
+    final api = FakeApi()..networkState = 'idle';
+    const channel = MethodChannel('coredoit/local');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final starts = <Map>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'recent') return 'org.example.notes';
+      if (call.method == 'start') {
+        starts.add(call.arguments as Map);
+        api.active = true;
+        api.target = 'org.example.notes';
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    await tapText(tester, '최근 앱 · 테스트 노트');
+    await tapText(tester, '탐색과 동작 요청');
+    await tapText(tester, '확인 없이 실행 (자율 모드)');
+    expect(find.text('무선 연결 대기 · 30분'), findsNothing);
+    await tapText(tester, '자율 모드로 시작');
+    expect(starts.single['features'], ['IMAGE']);
+    expect(starts.single['control'], isTrue);
+    expect(starts.single['apps'], isEmpty);
+  });
+
   testWidgets('repeat read stays visible and revocable between tasks', (
     tester,
   ) async {

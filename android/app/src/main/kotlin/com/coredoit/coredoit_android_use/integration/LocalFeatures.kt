@@ -34,8 +34,15 @@ class LocalFeatures(
     private val delivery = com.coredoit.coredoit_android_use.capture.PreviewDelivery(SystemClock::elapsedRealtime)
     fun discardImage() = delivery.clear()
     internal fun actionOwner(): Any? = audience()?.takeIf {
-        privateOnly() && valid(Feature.BROWSE, active) && engine.canBrowse()
+        privateOnly() && ((valid(Feature.BROWSE, active) && engine.canBrowse()) || autonomous())
     }
+
+    /**
+     * The owner chose full control together with image sharing for this app and session:
+     * frames and coordinate actions run without a per-step prompt. Every window, sensitivity,
+     * staleness, lock and time check still applies; only the human confirmation is skipped.
+     */
+    internal fun autonomous(): Boolean = engine.fullControl() && valid(Feature.IMAGE, active)
     internal fun textOwner(): Any? = audience()?.takeIf { valid(Feature.TEXT, active) }
     fun networkEligible(public: Boolean) = grant.features.all {
         it == Feature.TEXT || it == Feature.IMAGE || it == Feature.BROWSE || (!public && it == Feature.SWITCH)
@@ -46,6 +53,16 @@ class LocalFeatures(
         val recipient = audience() ?: throw Refused("cancelled")
         fun ok() = active == pkg && audience() == recipient && valid(Feature.IMAGE, pkg)
         if (!ok()) throw Refused("cancelled")
+        if (autonomous()) {
+            // No preview to wait for: return the checked frame in this call.
+            delivery.clear()
+            val data = serial { capture(id, Feature.IMAGE, { ok() }) { frame, _ -> WindowCapture.jpeg(frame) } }
+            if (!ok()) {
+                data.fill(0)
+                throw Refused("cancelled")
+            }
+            return data
+        }
         val data = delivery.request(id, recipient) { pending ->
             serial {
                 capture(id, Feature.IMAGE, { pending() && ok() }) { frame, _ -> WindowCapture.jpeg(frame) }
@@ -90,7 +107,8 @@ class LocalFeatures(
                 { ControlService.instance?.rootInActiveWindow?.packageName?.toString() })
             if (!sent || !ok()) throw Refused("transition_failed")
             val fresh = bind(next)
-            fresh.screen()
+            // Wait out the transition before judging the switch; a still unreadable target revokes.
+            if (!fresh.settle() || !ok()) throw Refused("transition_failed")
             active = pkg
             engine = fresh
         } catch (e: Exception) {
@@ -109,7 +127,7 @@ class LocalFeatures(
         try {
             val lines = if (feature == Feature.OCR) OcrEngine.recognize(frame, ok) else emptyList()
             val kind = if (feature == Feature.OCR) "인식한 문자" else "화면 이미지"
-            review("$kind 전송", "$pkg\n승인된 MCP 클라이언트(원격 포함)에 이 화면 한 장을 전송합니다. 민감한 정보가 보이면 거절하세요.",
+            if (!autonomous()) review("$kind 전송", "$pkg\n승인된 MCP 클라이언트(원격 포함)에 이 화면 한 장을 전송합니다. 민감한 정보가 보이면 거절하세요.",
                 frame.bitmap, ok)
             if (!ok() || service.rootInActiveWindow?.packageName?.toString() != pkg)
                 throw Refused("cancelled")

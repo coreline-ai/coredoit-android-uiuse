@@ -62,13 +62,14 @@ class _DashboardState extends State<_Dashboard> {
   }
 
   late bool _details = widget.initialAdvanced;
-  bool _browse = false, _image = false, _text = false;
+  bool _browse = false, _image = false, _text = false, _autonomous = false;
   final _additional = <String>{};
 
   void _clearOptions() {
     _browse = false;
     _image = false;
     _text = false;
+    _autonomous = false;
     _additional.clear();
     _control = false;
   }
@@ -114,14 +115,15 @@ class _DashboardState extends State<_Dashboard> {
       if (_text) 'TEXT',
       if (_additional.isNotEmpty) 'SWITCH',
     ];
-    if (features.isEmpty && !private) return _start();
+    if (features.isEmpty && !private && !_autonomous) return _start();
     await _act(() async {
       await localChannel.invokeMethod<void>('start', {
         'target': target.packageName,
         'features': features,
         'apps': _additional.toList(),
         'private': private,
-        'control': false,
+        // Autonomous mode is full control: no per-step prompts in this app and session.
+        'control': _autonomous,
       });
       _features = features;
       _selected = null;
@@ -829,6 +831,25 @@ class _DashboardState extends State<_Dashboard> {
             const Text('기본은 읽기 전용입니다. 선택한 앱의 글자와 버튼 정보에 개인정보가 포함될 수 있습니다.'),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
+              title: const Text('확인 없이 실행 (자율 모드)'),
+              subtitle: const Text(
+                '이 앱에서 AI의 클릭·입력·스크롤·화면 이미지·위치 탭을 매번 묻지 않고 바로 실행합니다. 연결 승인은 한 번 필요합니다. 결제·전송·삭제가 가능한 앱에는 쓰지 마세요.',
+              ),
+              value: _autonomous,
+              onChanged: !enabled
+                  ? null
+                  : (v) => setState(() {
+                      _autonomous = v;
+                      if (v) {
+                        _browse = false;
+                        _image = true;
+                      } else {
+                        _additional.clear();
+                      }
+                    }),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
               title: const Text('탐색과 동작 요청'),
               subtitle: const Text(
                 '스크롤은 바로 실행합니다. 클릭·입력·앱 실행은 내용을 보고 한 번씩 허용합니다.',
@@ -838,7 +859,8 @@ class _DashboardState extends State<_Dashboard> {
                   ? null
                   : (v) => setState(() {
                       _browse = v;
-                      if (!v) _additional.clear();
+                      if (v) _autonomous = false;
+                      if (!v && !_autonomous) _additional.clear();
                     }),
             ),
             SwitchListTile(
@@ -859,7 +881,7 @@ class _DashboardState extends State<_Dashboard> {
               value: _text,
               onChanged: !enabled ? null : (v) => setState(() => _text = v),
             ),
-            if (_browse)
+            if (_browse || _autonomous)
               ExpansionTile(
                 tilePadding: EdgeInsets.zero,
                 title: Text('전환할 앱 추가 (${_additional.length}/3)'),
@@ -899,7 +921,11 @@ class _DashboardState extends State<_Dashboard> {
               onChanged: !enabled ? null : (v) => _remember(v ? package : null),
             ),
             Choice(
-              _browse ? '탐색 허용하고 시작' : '읽기 전용으로 시작',
+              _autonomous
+                  ? '자율 모드로 시작'
+                  : _browse
+                  ? '탐색 허용하고 시작'
+                  : '읽기 전용으로 시작',
               Icons.play_arrow,
               highlight: true,
               onPressed: canStart ? _guidedStart : null,
@@ -915,7 +941,7 @@ class _DashboardState extends State<_Dashboard> {
                 onPressed: canStart ? () => _guidedStart(private: true) : null,
               ),
             ],
-            if (network == 'idle' && !_browse && !_image && !_text)
+            if (network == 'idle' && !_autonomous && !_browse && !_image && !_text)
               Choice(
                 '무선 연결 대기 · 30분',
                 Icons.wifi,
@@ -935,6 +961,8 @@ class _DashboardState extends State<_Dashboard> {
                 : '아직 AI 연결이 확인되지 않았습니다. 연결 방법을 선택하고 AI에서 이 기기를 연결한 뒤 대상 앱을 여세요.',
           ),
           if (_state!.control) const Text('전체 화면 제어 허용 · 동작이 즉시 실행됩니다.'),
+          if (_state!.control && _features.contains('IMAGE'))
+            const Text('자율 모드 · 화면 이미지와 위치 탭도 확인 없이 실행됩니다.'),
           if (_features.contains('TEXT')) const Text('텍스트 읽기 확장 사용 중'),
           if (_features.contains('IMAGE'))
             const Text('이미지는 전송 전 확인합니다. 같은 영역 추가 허용은 최대 60초·2장입니다.'),

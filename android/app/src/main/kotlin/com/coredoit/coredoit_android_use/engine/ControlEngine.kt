@@ -5,6 +5,12 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
+private val TRANSIENT = setOf("obscured_window", "ambiguous_window", "no_screen", "not_ready", "blocked_app", "wrong_target", "stale_snapshot")
+private val INVISIBLE = Regex("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]")
+// A tree walk that overlaps an accessibility event (a list still settling) is torn.
+private const val TORN_READS = 4
+private const val TORN_PAUSE_MS = 40L
+
 /** One instance per user grant. All calls run off the UI thread. */
 class ControlEngine(
     private val port: ScreenPort,
@@ -32,7 +38,12 @@ class ControlEngine(
         return Status(target, appLabel, canControl())
     }
 
+    /** True while this session may act immediately (full control) and still read the app. */
+    internal fun fullControl(): Boolean = canControl() && canRead()
+
     internal fun actionLease(): () -> Boolean {
+        // Full control already lets this session act without prompts; the lease ends with it.
+        if (canControl()) return { canControl() && canRead() }
         if (!canBrowse()) throw Refused("read_only")
         return consent?.scrollLease() ?: throw Refused("busy")
     }
@@ -56,18 +67,31 @@ class ControlEngine(
         if (!canRead() || Thread.currentThread().isInterrupted) throw Refused("cancelled")
     }
 
+    // A torn walk is not a different screen. Reading again sends nothing and skips no check:
+    // a stored reference still has to match the new revision. Bounded, so callers that need
+    // a quiet screen still see stale_snapshot while it keeps changing.
     private fun read(): Screen {
-        checkRead()
-        val frame = try {
-            port.read()
-        } catch (e: Refused) {
-            throw e
-        } catch (_: Exception) {
-            throw Refused("read_failed")
+        var torn = 0
+        while (true) {
+            checkRead()
+            val frame = try {
+                port.read()
+            } catch (e: Refused) {
+                if (e.code != "stale_snapshot" || ++torn >= TORN_READS) throw e
+                try {
+                    Thread.sleep(TORN_PAUSE_MS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw Refused("cancelled")
+                }
+                continue
+            } catch (_: Exception) {
+                throw Refused("read_failed")
+            }
+            checkRead()
+            if (frame.packageName != target) throw Refused("blocked_app")
+            return frame
         }
-        checkRead()
-        if (frame.packageName != target) throw Refused("blocked_app")
-        return frame
     }
 
     // Keep a fingerprint and opaque paths, never the raw screen between calls.
@@ -101,6 +125,45 @@ class ControlEngine(
         val id = UUID.randomUUID().toString()
         latest = Reference(id, fingerprint(frame), visible.map { it.id }.toSet())
         return Snapshot(id, frame.copy(nodes = visible))
+    }
+
+    /**
+     * After an app launch or switch, wait briefly until the target screen is readable.
+     * Read-only: never sends or repeats a command, never throws. Transition windows and the
+     * previous app can still be on screen for a moment after the platform reports success.
+     */
+    internal fun settle(timeoutMs: Long = 2000L): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (true) {
+            try {
+                read()
+                return true
+            } catch (e: Refused) {
+                if (e.code !in TRANSIENT) return false
+            } catch (_: Exception) {
+                return false
+            }
+            if (deadline - System.nanoTime() <= 0) return false
+            try {
+                Thread.sleep(100)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+        }
+    }
+
+    // An approval must name what the user sees. A clickable container often keeps its words
+    // in child nodes; borrow only that node's own visible descendants, never siblings.
+    private fun labeled(frame: Screen, node: Node): Node {
+        if (node.text.isNotBlank() || node.description.isNotBlank()) return node
+        val words = frame.nodes.asSequence()
+            .filter { it.id.startsWith(node.id + ".") && !it.obscured }
+            .map { it.text.ifBlank { it.description }.replace(INVISIBLE, "").trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(" ")
+        return if (words.isEmpty()) node else node.copy(description = words.take(100))
     }
 
     private fun consume(id: String, nodeId: String? = null): Screen {
@@ -212,7 +275,7 @@ class ControlEngine(
         return appAction {
             if (packageName != target) throw Refused("blocked_app")
             latest = null
-            open()
+            open().also { if (it.outcome == "sent") settle() }
         }
     }
 
@@ -290,7 +353,7 @@ class ControlEngine(
                     } catch (error: Refused) { throw error }
                       catch (_: Exception) { Outcome("unknown", "delivery_failed") }
                 }
-                checkNotNull(consent).propose(command, node, target, fingerprint(expected.copy(revision = 0)))
+                checkNotNull(consent).propose(command, labeled(expected, node), target, fingerprint(expected.copy(revision = 0)))
                 return@exclusive Outcome("pending_approval")
             }
             val allowed = { active() && canRead() && canControl() && !Thread.currentThread().isInterrupted }
@@ -325,7 +388,9 @@ class ControlEngine(
                     if (item.command.action == "open_app") {
                         if (item.command.value != target || !allowed()) throw Refused("cancelled")
                         latest = null
-                        return@exclusive approvedLaunch?.invoke(allowed) ?: throw Refused("read_only")
+                        val launched = approvedLaunch?.invoke(allowed) ?: throw Refused("read_only")
+                        if (launched.outcome == "sent") settle()
+                        return@exclusive launched
                     }
                     val now = try { read() } catch (_: Refused) { return@exclusive null }
                     if (!item.fingerprint.contentEquals(fingerprint(now.copy(revision = 0))))

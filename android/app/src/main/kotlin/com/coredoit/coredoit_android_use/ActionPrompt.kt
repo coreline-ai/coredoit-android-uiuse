@@ -12,7 +12,7 @@ internal object ActionPrompt {
     fun show(item: ActionConsent.Request, current: () -> Boolean, decide: (Boolean) -> Unit) {
         val service = ControlService.instance
         if (service == null || !ControlService.ready() || !current()) return decide(false)
-        val box = AlertDialog.Builder(ContextThemeWrapper(service, android.R.style.Theme_Material_Dialog_Alert))
+        val box = AlertDialog.Builder(ContextThemeWrapper(service, CoredoitStyle.THEME))
             .setTitle("Coredoit · 동작 확인")
             .setMessage(item.summary + "\n\n직접 요청한 동작 한 건만 승인하세요.")
             .setNegativeButton("거절", null)
@@ -30,6 +30,7 @@ internal object ActionPrompt {
         }
         try {
             box.show()
+            CoredoitStyle.apply(box)
             val approve = box.getButton(AlertDialog.BUTTON_POSITIVE)
             approve.filterTouchesWhenObscured = true
             approve.setOnClickListener {

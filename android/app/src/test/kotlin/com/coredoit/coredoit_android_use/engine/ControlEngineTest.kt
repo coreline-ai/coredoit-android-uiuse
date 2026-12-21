@@ -182,6 +182,72 @@ class ControlEngineTest {
         assertEquals(listOf("open"), calls)
     }
 
+    @Test fun fullControlLeaseNeedsNoBrowseConsent() {
+        val lease = engine.actionLease()
+        assertTrue(lease())
+        writable = false
+        assertFalse(lease())
+        assertEquals("read_only", assertThrows(Refused::class.java) { engine.actionLease() }.code)
+    }
+
+    @Test fun launchWaitsOutTransitionWindowsWithoutResending() {
+        var failures = 2
+        val launches = mutableListOf<String>()
+        val transitioning = object : ScreenPort {
+            override fun read(): Screen {
+                if (failures-- > 0) throw Refused("obscured_window")
+                return frame
+            }
+            override fun perform(expected: Screen, command: Command, allowed: () -> Boolean) = Outcome("sent")
+            override fun awaitChange(revision: Long, timeoutMs: Long) = Unit
+        }
+        val commands = object : AppCommands {
+            override fun open() = Outcome("sent").also { launches.add("open") }
+            override fun home() = Outcome("sent")
+            override fun back() = Outcome("sent")
+        }
+        val scoped = ControlEngine(transitioning, { true }, { true }, "com.coredoit.fixture", "Fixture", commands)
+        assertEquals("sent", scoped.openApp("com.coredoit.fixture").outcome)
+        assertTrue(failures < 0)
+        assertEquals(listOf("open"), launches)
+        assertEquals("com.coredoit.fixture", scoped.screen().screen.packageName)
+        val unsafe = object : ScreenPort by transitioning {
+            override fun read(): Screen = throw Refused("unsafe_region")
+        }
+        assertFalse(ControlEngine(unsafe, { true }, { true }, "com.coredoit.fixture").settle(50))
+        readable = false
+        assertFalse(engine.settle(50))
+    }
+
+    @Test fun tornReadsAreReadAgainWithinABoundAndNeverRenewAReference() {
+        var torn = 0
+        var revision = 1L
+        val walk = object : ScreenPort {
+            override fun read(): Screen {
+                if (torn > 0) { torn--; throw Refused("stale_snapshot") }
+                return frame.copy(revision = revision)
+            }
+            override fun perform(expected: Screen, command: Command, allowed: () -> Boolean): Outcome {
+                submitted++
+                return Outcome("sent")
+            }
+            override fun awaitChange(revision: Long, timeoutMs: Long) = Unit
+        }
+        val reader = ControlEngine(walk, { true }, { true }, "com.coredoit.fixture")
+        torn = 3
+        val first = reader.screen()
+        assertEquals(0, torn)
+        // The screen changed while it was read: the new read is consistent, the old reference stale.
+        revision++
+        torn = 2
+        assertEquals("stale_snapshot", reader.execute(Command("click", first.snapshotId, "1", "")).errorCode)
+        assertEquals(0, submitted)
+        // A screen that never settles still reports stale_snapshot after the bound.
+        torn = 4
+        assertEquals("stale_snapshot", assertThrows(Refused::class.java) { reader.screen() }.code)
+        assertEquals(0, torn)
+    }
+
     @Test fun longClickAndSwipeRequireFreshSupportedNodes() {
         assertEquals("invalid_action", engine.execute(command("long_click")).errorCode)
         frame = frame.copy(nodes = listOf(node.copy(actions = listOf("long_click", "swipe"))))

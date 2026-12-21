@@ -44,8 +44,16 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
         val line = IntArray(bitmap.width)
         val bytes = java.nio.ByteBuffer.allocate(4 * line.size)
         val ints = bytes.asIntBuffer()
+        // FNV-1a per 32px tile: fingerprints only, so a later gesture can compare its own area.
+        val columns = (bitmap.width + TILE - 1) / TILE
+        val tiles = LongArray(columns * ((bitmap.height + TILE - 1) / TILE)) { -0x340d631b7bdddcdbL }
         for (y in 0 until bitmap.height) {
             bitmap.getPixels(line,0,line.size,0,y,line.size,1)
+            val base = (y / TILE) * columns
+            for (x in line.indices) {
+                val index = base + x / TILE
+                tiles[index] = (tiles[index] xor (line[x].toLong() and 0xffffffffL)) * 0x100000001b3L
+            }
             if (first == null) first = line[0]
             if (!visible) {
                 val base = first
@@ -68,7 +76,8 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
         })
         outside.update(engine.stableDigest(structure).toByteArray())
         return FrameState(screen.windowId,g,engine.stableDigest(screen),
-            target.digest().toList(),hash.digest().toList(),outside.digest().toList())
+            target.digest().toList(),hash.digest().toList(),outside.digest().toList(),
+            tiles.toList(),columns)
     }
 
     @Suppress("DEPRECATION")
@@ -111,7 +120,7 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
         return checked(engine,snapshot,crop) { frame, mark ->
             val valid = { owner == local.actionOwner() && local.engine === engine && lease() }
             val repeated = previews.consume(engine,mark.state)
-            if (!repeated) {
+            if (!repeated && !local.autonomous()) {
                 val small = crop != null && mark.state.smallRegion()
                 val extra = if (small) " 추가 허용 시 60초 안에 같은 위치의 변경된 내용도 2장까지 전송합니다. 탭은 별도 승인합니다." else ""
                 if (review("선택 영역 이미지 공유",local.active+" · 연결된 AI에 이 사진을 보냅니다."+extra,
@@ -146,6 +155,8 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
         val motion = action in listOf("drag","swipe_at","scroll_at")
         val stroke = if (action == "scroll_at") mark.shape.scroll(args) else mark.shape.stroke(args,motion)
         val (x,y,u,v) = stroke
+        // Only the pixels this gesture can touch must stay put; structure is checked in full.
+        val guard = guardBox(x,y,u,v)
         val (label,duration) = when (action) {
             "tap" -> (if (count == 2) "두 번 탭" else "한 번 탭") to 65L
             "long_press" -> "길게 누르기" to 750L
@@ -159,7 +170,7 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
         fun fresh() = engine.consumeForCapture(engine.screen().snapshotId)
         val reviewed = checked(engine,fresh(),mark.shape.crop) { frame,current ->
             if (!valid() || current.engine !== mark.engine) stale()
-            mark.state.compare(current.state,afterReview=false)
+            mark.state.compare(current.state,afterReview=false,guard=guard)
             val preview = frame.bitmap.copy(Bitmap.Config.ARGB_8888,true) ?: stale()
             try {
                 val canvas = Canvas(preview)
@@ -171,7 +182,8 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
                     paint.style = Paint.Style.FILL
                     canvas.drawCircle(u.toFloat(),v.toFloat(),10f,paint)
                 }
-                review("표시된 위치에 "+label,local.active+" · 대상과 결과를 확인하세요. 전송·삭제·결제라면 거절하세요.",preview,valid)
+                if (!local.autonomous())
+                    review("표시된 위치에 "+label,local.active+" · 대상과 결과를 확인하세요. 전송·삭제·결제라면 거절하세요.",preview,valid)
             } finally { preview.recycle() }
             current.state
         }
@@ -180,7 +192,7 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
         var deadline = Long.MAX_VALUE
         fun send() = checked(engine,last,mark.shape.crop) { _,current ->
             if (!valid() || current.engine !== mark.engine) stale()
-            reviewed.compare(current.state,afterReview=true)
+            reviewed.compare(current.state,afterReview=true,guard=guard)
             val g = mark.shape
             fun rect(b: Box) = Rect(b.l,b.t,b.r,b.b)
             dispatchStroke(rect(g.crop),stroke,emptyList(),duration) {

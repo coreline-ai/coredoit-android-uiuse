@@ -63,7 +63,7 @@ class MainActivity : FlutterActivity(), ControlApi {
             }
             val message = "$name 서비스가 60초 이내에 한 번 조회할 수 있습니다. 보호된 앱은 제외됩니다. 제어 대상은 바뀌지 않습니다.\n\n" +
                 apps.joinToString("\n\n") { "${it.label}\n${it.packageName}" }
-            val box = android.app.AlertDialog.Builder(this)
+            val box = android.app.AlertDialog.Builder(this, CoredoitStyle.THEME)
                 .setTitle("앱 ${apps.size}개의 이름과 패키지명 공유")
                 .setMessage(message)
                 .setNegativeButton("취소", null)
@@ -75,6 +75,7 @@ class MainActivity : FlutterActivity(), ControlApi {
                 }.create()
             box.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             box.show()
+            CoredoitStyle.apply(box)
             box.getButton(android.app.AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
             reply.success(null)
         }

@@ -337,6 +337,7 @@ internal fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog 
             put("canScroll", status.canControl || this@register.canBrowse())
             put("canSwitch", local?.has(Feature.SWITCH) == true)
             put("canRequestImage", image != null)
+            if (local?.autonomous() == true) put("autonomous", true)
             this@register.standbyRemaining?.let { put("standbyRemainingMs",it()) }
             if (this@register.repeatRead()) put("repeatRead",true)
             if (endBatch != null) put("batchProtocol",1)

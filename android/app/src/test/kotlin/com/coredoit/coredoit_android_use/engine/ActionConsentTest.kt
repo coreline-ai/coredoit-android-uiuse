@@ -110,6 +110,25 @@ class ActionConsentTest {
         assertEquals(1, calls)
     }
 
+    @Test fun approvalBorrowsOnlyTheContainersOwnChildText() {
+        gate.enable(true)
+        screen = screen.copy(nodes = listOf(
+            Node("c", "", "", listOf("click"), "0,0", ""),
+            Node("c.0", "설\u200b정", "", emptyList(), "0,0", ""),
+            Node("d", "", "", listOf("click"), "0,10", "app:id/row"),
+            Node("e", "다른 항목", "", emptyList(), "0,20", "")))
+        assertEquals("pending_approval", engine.execute(Command("click", engine.screen().snapshotId, "c", "")).outcome)
+        assertTrue(gate.pending()!!.summary.contains("「설정」"))
+        gate.decide(gate.pending()!!.id, false)
+        // No own words and no children: the resource name is shown, a sibling never is.
+        assertEquals("pending_approval", engine.execute(Command("click", engine.screen().snapshotId, "d", "")).outcome)
+        assertFalse(gate.pending()!!.summary.contains("다른 항목"))
+        gate.decide(gate.pending()!!.id, false)
+        screen = screen.copy(nodes = listOf(Node("f", "", "", listOf("click"), "0,0", "")))
+        assertEquals("unsafe_preview", engine.execute(Command("click", engine.screen().snapshotId, "f", "")).errorCode)
+        assertEquals(0, calls)
+    }
+
     @Test fun textPreviewRevocationAndChanges() {
         gate.enable(true)
         assertEquals("unsafe_preview", request("type", "a\nb").errorCode)
