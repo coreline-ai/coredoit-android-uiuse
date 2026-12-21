@@ -88,7 +88,9 @@ class Client:
                 for msg in messages(response):
                     if msg.get("id") == request_id:
                         if msg.get("jsonrpc") != "2.0" or "error" in msg:
-                            raise ValueError(f"{method}: invalid or failed RPC")
+                            error = msg.get("error") if isinstance(msg.get("error"), dict) else {}
+                            raise ValueError(f"{method}: invalid or failed RPC "
+                                             f"code={error.get('code')} {str(error.get('message'))[:160]}")
                         return msg["result"]
                 raise ValueError(f"{method}: missing response for id {request_id}")
         finally:

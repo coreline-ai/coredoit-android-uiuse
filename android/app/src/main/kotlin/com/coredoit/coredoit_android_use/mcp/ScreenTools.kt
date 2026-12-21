@@ -380,7 +380,7 @@ internal fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog 
         this.openApp(it.string("package")).response()
     }
     for (name in listOf("home", "back")) {
-        register(name, "Navigate $name from the authorized screen.", listOf("snapshotId"), action = true) {
+        register(name, "Navigate $name from the authorized screen. Full control only; browse mode returns read_only.", listOf("snapshotId"), action = true) {
             val id = it.string("snapshotId")
             if (id.isBlank()) invalid()
             this.navigate(id, home = name == "home").response()
@@ -392,7 +392,7 @@ internal fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog 
     register("screen", "Read a fresh snapshot of the authorized screen.", emptyList()) {
         this.screen().response()
     }
-    register("wait", "Wait for an exact text match.", listOf("text", "timeoutMs")) {
+    register("wait", "Wait until a node's exact text or description appears.", listOf("text", "timeoutMs")) {
         this.waitFor(it.string("text"), it.timeout()).response()
     }
     fun mutation(name: String, description: String, field: String? = null) {
@@ -407,8 +407,8 @@ internal fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog 
         }
     }
     mutation("click", "Click once using the latest snapshot. pending_approval requires local confirmation. Do not retry.")
-    mutation("long_click", "Long press a node with long_click using the latest snapshot.")
-    mutation("swipe", "Swipe once within a scrollable node, in the specified finger direction.", "direction")
+    mutation("long_click", "Long press a node with long_click using the latest snapshot. Full control only; browse mode returns read_only.")
+    mutation("swipe", "Swipe once within a scrollable node, in the specified finger direction. Full control only; browse mode returns read_only.", "direction")
     mutation("type", "Enter text without submitting. pending_approval means check android_status.lastAction, never resend; read a new screen after sent. sent and display are not persistence: close and reopen to verify saved edits. Do not retry.", "text")
     mutation("scroll", "Scroll a list once. pending_approval requires local confirmation.", "direction")
 }

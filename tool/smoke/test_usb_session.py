@@ -1,4 +1,5 @@
 import contextlib
+import io
 import json
 import unittest
 from unittest.mock import Mock
@@ -14,6 +15,18 @@ class UsbTests(unittest.TestCase):
         self.connect = Mock(return_value=contextlib.nullcontext(self.client))
         self.session = Session(self.grant, self.connect)
         self.addCleanup(self.session.close)
+
+    def test_device_401_is_reported_as_ended_grant(self):
+        status = {"content": [{"text": json.dumps({"package": "a", "canControl": False})}]}
+        self.client.request.side_effect = [{"protocolVersion": VERSIONS[0]}, None, {"tools": TOOLS}, status,
+                                           ValueError("tools/call: unexpected HTTP 401")]
+        self.assertEqual(self.session.call({"name": "android_connect"}, 1), status)
+        with contextlib.redirect_stderr(io.StringIO()):
+            ended = self.session.call({"name": "android_screen", "arguments": {}}, 2)
+        self.assertTrue(ended["isError"])
+        self.assertIn("기기 권한이 종료", ended["content"][0]["text"])
+        again = self.session.call({"name": "android_screen", "arguments": {}}, 3)
+        self.assertIn("android_connect", again["content"][0]["text"])
 
     def test_locked(self):
         self.assertEqual(len(TOOLS), 13)

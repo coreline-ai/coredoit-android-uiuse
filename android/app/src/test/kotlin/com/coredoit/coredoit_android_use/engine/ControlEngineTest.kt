@@ -129,6 +129,13 @@ class ControlEngineTest {
         assertEquals(2L, engine.waitFor("서울").screen.revision)
     }
 
+    @Test fun waitMatchesDescriptionLikeFind() {
+        frame = frame.copy(nodes = listOf(node.copy(text = "", description = "등호")))
+        assertEquals(1, engine.find("등호").screen.nodes.size)
+        assertEquals("등호", engine.waitFor("등호").screen.nodes.single().description)
+        assertEquals("cancelled", assertThrows(Refused::class.java) { engine.waitFor("등") }.code)
+    }
+
     @Test fun waitBounds() {
         for (timeout in listOf(-1L, 0L, 10_001L)) {
             assertEquals("invalid_arguments", assertThrows(Refused::class.java) {

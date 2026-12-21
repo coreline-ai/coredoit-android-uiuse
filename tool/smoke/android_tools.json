@@ -46,7 +46,7 @@
         ],
         "type": "object"
       },
-      "description": "Navigate home from the authorized screen."
+      "description": "Navigate home from the authorized screen. Full control only; browse mode returns read_only."
     },
     {
       "name": "android_back",
@@ -61,7 +61,7 @@
         ],
         "type": "object"
       },
-      "description": "Navigate back from the authorized screen."
+      "description": "Navigate back from the authorized screen. Full control only; browse mode returns read_only."
     },
     {
       "name": "android_find",
@@ -106,7 +106,7 @@
         ],
         "type": "object"
       },
-      "description": "Wait for an exact text match."
+      "description": "Wait until a node's exact text or description appears."
     },
     {
       "name": "android_click",
@@ -144,7 +144,7 @@
         ],
         "type": "object"
       },
-      "description": "Long press a node with long_click using the latest snapshot."
+      "description": "Long press a node with long_click using the latest snapshot. Full control only; browse mode returns read_only."
     },
     {
       "name": "android_swipe",
@@ -173,7 +173,7 @@
         ],
         "type": "object"
       },
-      "description": "Swipe once within a scrollable node, in the specified finger direction."
+      "description": "Swipe once within a scrollable node, in the specified finger direction. Full control only; browse mode returns read_only."
     },
     {
       "name": "android_type",

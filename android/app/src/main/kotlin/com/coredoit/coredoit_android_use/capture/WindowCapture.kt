@@ -29,33 +29,48 @@ object WindowCapture {
 
     private fun deny(): Nothing = throw Refused("unsafe_capture")
 
-    private fun inspect(service: AccessibilityService, snapshot: Snapshot, valid: () -> Boolean): Rect {
+    /**
+     * Crop one thin system bar glued to an edge of the capture area, or return null to deny.
+     * The *entire* edge is removed, not just the bar's visible pixels.
+     */
+    internal fun edgeCrop(left: Int, top: Int, right: Int, bottom: Int,
+                          barLeft: Int, barTop: Int, barRight: Int, barBottom: Int): IntArray? {
+        val width = right - left
+        val height = bottom - top
+        val barWidth = barRight - barLeft
+        val barHeight = barBottom - barTop
+        val cropped = when {
+            barHeight <= height / 10 && barTop == top -> intArrayOf(left, barBottom, right, bottom)
+            barHeight <= height / 10 && barBottom == bottom -> intArrayOf(left, top, right, barTop)
+            barWidth <= width / 10 && barLeft == left -> intArrayOf(barRight, top, right, bottom)
+            barWidth <= width / 10 && barRight == right -> intArrayOf(left, top, barLeft, bottom)
+            else -> return null
+        }
+        return cropped.takeIf { it[2] > it[0] && it[3] > it[1] }
+    }
+
+    /** Returns the application window bounds and the capturable area inside it. */
+    private fun inspect(service: AccessibilityService, snapshot: Snapshot, valid: () -> Boolean): Pair<Rect, Rect> {
         val screen = snapshot.screen
         if (!valid() || screen.truncated) deny()
         val windows = service.windows
         try {
             val app = windows.singleOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION } ?: deny()
             if (app.id != screen.windowId || !app.isActive || !app.isFocused || app.isInPictureInPictureMode) deny()
-            val area = Rect().also(app::getBoundsInScreen)
-            if (area.isEmpty) deny()
+            val bounds = Rect().also(app::getBoundsInScreen)
+            if (bounds.isEmpty) deny()
+            val area = Rect(bounds)
             for (other in windows) {
                 if (other === app) continue
                 if (other.isActive || other.isFocused) deny()
                 val overlap = Rect().also(other::getBoundsInScreen)
                 if (other.layer < app.layer || !overlap.intersect(area)) continue
-                if (Build.VERSION.SDK_INT >= 34 || other.type != AccessibilityWindowInfo.TYPE_SYSTEM) deny()
-                // Crop the *entire* edge, not just the overlay's visible pixels.
-                when {
-                    overlap.height() <= area.height() / 10 && overlap.top == area.top ->
-                        area.top = overlap.bottom
-                    overlap.height() <= area.height() / 10 && overlap.bottom == area.bottom ->
-                        area.bottom = overlap.top
-                    overlap.width() <= area.width() / 10 && overlap.left == area.left ->
-                        area.left = overlap.right
-                    overlap.width() <= area.width() / 10 && overlap.right == area.right ->
-                        area.right = overlap.left
-                    else -> deny()
-                }
+                // Only thin edge system bars are cropped, on every API level. Android 14 window
+                // capture also renders the app content under them, which the user cannot see.
+                if (other.type != AccessibilityWindowInfo.TYPE_SYSTEM) deny()
+                val cropped = edgeCrop(area.left, area.top, area.right, area.bottom,
+                    overlap.left, overlap.top, overlap.right, overlap.bottom) ?: deny()
+                area.set(cropped[0], cropped[1], cropped[2], cropped[3])
             }
             var count = 0
             fun checkNode(node: AccessibilityNodeInfo, depth: Int) {
@@ -70,23 +85,24 @@ object WindowCapture {
             val root = app.root ?: deny()
             try { checkNode(root, 0) } finally { if (Build.VERSION.SDK_INT < 33) root.recycle() }
             if (!valid()) deny()
-            return area
+            return bounds to area
         } finally {
             if (Build.VERSION.SDK_INT < 33) windows.forEach { it.recycle() }
         }
     }
 
     internal fun validate(service: AccessibilityService, snapshot: Snapshot, area: Rect, valid: () -> Boolean) {
-        if (inspect(service, snapshot, valid) != area) deny()
+        if (inspect(service, snapshot, valid).second != area) deny()
     }
 
     /** Off-main only. Caller owns the returned bitmap and must recycle it. */
     fun capture(service: AccessibilityService, snapshot: Snapshot, valid: () -> Boolean): Frame {
-        val area = inspect(service, snapshot, valid)
-        if (Build.VERSION.SDK_INT >= 34) return window(service, snapshot, valid, area)
+        val checked = inspect(service, snapshot, valid)
+        val area = checked.second
+        if (Build.VERSION.SDK_INT >= 34) return window(service, snapshot, valid, checked)
         val pixels = ProjectionService.frame(area, valid)
         try {
-            if (inspect(service, snapshot, valid) != area || !valid()) deny()
+            if (inspect(service, snapshot, valid) != checked || !valid()) deny()
             return Frame(snapshot, pixels, area.left, area.top)
         } catch (e: Throwable) {
             pixels.recycle()
@@ -95,7 +111,9 @@ object WindowCapture {
     }
 
     @TargetApi(34)
-    private fun window(service: AccessibilityService, snapshot: Snapshot, valid: () -> Boolean, area: Rect): Frame {
+    private fun window(service: AccessibilityService, snapshot: Snapshot, valid: () -> Boolean,
+                       checked: Pair<Rect, Rect>): Frame {
+        val (bounds, area) = checked
         val pending = CompletableFuture<AccessibilityService.ScreenshotResult?>()
         try {
             service.takeScreenshotOfWindow(snapshot.screen.windowId, service.mainExecutor,
@@ -107,16 +125,24 @@ object WindowCapture {
                 })
             val result = pending.get(3, TimeUnit.SECONDS) ?: deny()
             val buffer = result.hardwareBuffer
-            if (buffer.width != area.width() || buffer.height != area.height() ||
-                inspect(service, snapshot, valid) != area) deny()
+            if (buffer.width != bounds.width() || buffer.height != bounds.height() ||
+                inspect(service, snapshot, valid) != checked) deny()
             val hardware = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace) ?: deny()
             val copy = try { hardware.copy(Bitmap.Config.ARGB_8888, false) ?: deny() }
                        finally { hardware.recycle() }
+            var frame: Bitmap = copy
             try {
+                // The window buffer covers the whole window; keep only the checked area.
+                if (area != bounds) {
+                    frame = Bitmap.createBitmap(copy, area.left - bounds.left, area.top - bounds.top,
+                        area.width(), area.height())
+                    if (frame !== copy) copy.recycle()
+                }
                 if (!valid()) deny()
-                return Frame(snapshot, copy, area.left, area.top)
+                return Frame(snapshot, frame, area.left, area.top)
             } catch (failure: Throwable) {
-                copy.recycle()
+                frame.recycle()
+                if (frame !== copy && !copy.isRecycled) copy.recycle()
                 throw failure
             }
         } catch (e: InterruptedException) {

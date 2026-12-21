@@ -51,18 +51,45 @@ open class WindowPort(
         }
     }
 
-    private data class Focus(val id: Int, val bounds: Rect, val masks: List<Rect>)
+    /** One readable window. Node ids start with the layer index: 0 = focused window. */
+    private data class Layer(val id: Int, val bounds: Rect, val masks: List<Rect>)
 
-    private fun focus(withRoot: ((Info) -> Unit)? = null): Focus {
+    private data class Focus(val id: Int, val bounds: Rect, val masks: List<Rect>,
+                             val popups: List<Layer> = emptyList()) {
+        fun layer(nodeId: String): Layer {
+            val index = nodeId.substringBefore('.').toIntOrNull() ?: throw Refused("stale_snapshot")
+            return if (index == 0) Layer(id, bounds, masks)
+                   else popups.getOrNull(index - 1) ?: throw Refused("stale_snapshot")
+        }
+    }
+
+    private fun owner(window: Window): String? {
+        val root = window.root ?: return null
+        return try { root.packageName?.toString() } finally { if (Build.VERSION.SDK_INT < 33) root.recycle() }
+    }
+
+    private fun focus(withRoots: ((List<Info>) -> Unit)? = null): Focus {
         if (!available()) throw Refused("not_ready")
         val windows = windowsProvider()
         try {
-            val app = windows.singleOrNull { it.type == Window.TYPE_APPLICATION }
-                ?: throw Refused("ambiguous_window")
+            val apps = windows.filter { it.type == Window.TYPE_APPLICATION }
+            val app = apps.singleOrNull { it.isFocused } ?: throw Refused("ambiguous_window")
             if (!app.isActive || !app.isFocused || app.isInPictureInPictureMode) {
                 throw Refused("ambiguous_window")
             }
             val area = Rect().also(app::getBoundsInScreen)
+            // Another application window is allowed only if it is an unfocused window of the
+            // same app (tips, menus). Windows above the focused one are read as popup layers.
+            val above = mutableListOf<Window>()
+            for (other in apps) {
+                if (other.id == app.id) continue
+                if (other.isActive || other.isFocused || other.isInPictureInPictureMode ||
+                    owner(other) != target) throw Refused("ambiguous_window")
+                if (other.layer > app.layer && Rect().also(other::getBoundsInScreen).intersect(area)) {
+                    above.add(other)
+                }
+            }
+            above.sortBy { it.layer }
             val masks = mutableListOf<Rect>()
             val navigationTop = windows.filter {
                 it.type == Window.TYPE_SYSTEM && it.layer > app.layer && !it.isActive && !it.isFocused
@@ -71,7 +98,7 @@ open class WindowPort(
                     it.height() in 1..(area.height() / 10)
             }?.top
             for (other in windows) {
-                if (other.id == app.id) continue
+                if (other.id == app.id || other.type == Window.TYPE_APPLICATION) continue
                 if (other.isActive || other.isFocused || other.type == Window.TYPE_SPLIT_SCREEN_DIVIDER) {
                     throw Refused("ambiguous_window")
                 }
@@ -95,8 +122,22 @@ open class WindowPort(
                 if (!bar && !handle && !ime) throw Refused("obscured_window")
                 masks.add(rect)
             }
-            if (withRoot != null) withRoot(app.root ?: throw Refused("no_screen"))
-            return Focus(app.id, area, masks)
+            val popupRects = above.map { window -> Rect().also(window::getBoundsInScreen).apply { intersect(area) } }
+            val popups = above.mapIndexed { index, window ->
+                Layer(window.id, popupRects[index], masks + popupRects.drop(index + 1))
+            }
+            if (withRoots != null) {
+                val roots = mutableListOf<Info>()
+                try {
+                    roots.add(app.root ?: throw Refused("no_screen"))
+                    for (window in above) roots.add(window.root ?: throw Refused("no_screen"))
+                } catch (e: Refused) {
+                    if (Build.VERSION.SDK_INT < 33) roots.forEach { it.recycle() }
+                    throw e
+                }
+                withRoots(roots)
+            }
+            return Focus(app.id, area, masks + popupRects, popups)
         } finally {
             if (Build.VERSION.SDK_INT < 33) windows.forEach { it.recycle() }
         }
@@ -118,14 +159,15 @@ open class WindowPort(
     }
 
     private fun describe(info: Info, id: String, focus: Focus): Node? {
-        if (info.windowId != focus.id || info.packageName?.toString() != target) {
+        val layer = focus.layer(id)
+        if (info.windowId != layer.id || info.packageName?.toString() != target) {
             throw Refused("wrong_target")
         }
         if (!info.isVisibleToUser || sensitive(info)) return null
         val bounds = Rect().also(info::getBoundsInScreen)
-        if (!bounds.intersect(focus.bounds) || focus.masks.any { it.contains(bounds) }) return null
+        if (!bounds.intersect(layer.bounds) || layer.masks.any { it.contains(bounds) }) return null
         val actions = buildList {
-            if (info.isEnabled && focus.masks.none { it.contains(bounds.centerX(), bounds.centerY()) }) {
+            if (info.isEnabled && layer.masks.none { it.contains(bounds.centerX(), bounds.centerY()) }) {
                 val supported = info.actionList.map { it.id }
                 if (info.isClickable && Info.ACTION_CLICK in supported) add("click")
                 if (info.isLongClickable && Info.ACTION_LONG_CLICK in supported) add("long_click")
@@ -146,7 +188,7 @@ open class WindowPort(
             short(description),
             actions, bounds.flattenToString(), info.viewIdResourceName.orEmpty().take(MAX_TEXT),
             (content?.length ?: 0) > MAX_TEXT || (description?.length ?: 0) > MAX_TEXT,
-            focus.masks.any { Rect.intersects(it, bounds) })
+            layer.masks.any { Rect.intersects(it, bounds) })
     }
 
     private fun inspect(expected: Screen?, command: Command?, originalId: String? = null,
@@ -154,8 +196,8 @@ open class WindowPort(
                         selection: ((Info, () -> Boolean) -> Unit)? = null, allowed: () -> Boolean): Screen {
         if (!allowed()) throw Refused("unauthorized")
         val start = revision
-        lateinit var root: Info
-        val focus = focus { root = it }
+        lateinit var roots: List<Info>
+        val focus = focus { roots = it }
         val nodes = mutableListOf<Node>()
         val exclusions = focus.masks.toMutableList()
         var visited = 0
@@ -192,8 +234,14 @@ open class WindowPort(
             }
         }
         try {
-            visited++
-            visit(root, "0", 0)
+            for ((index, root) in roots.withIndex()) {
+                if (visited >= MAX_NODES) {
+                    truncated = true
+                    break
+                }
+                visited++
+                visit(root, "$index", 0)
+            }
             val result = Screen(this.target, focus.id, start, nodes, truncated)
             if (expected != null && expected != result) throw Refused("stale_snapshot")
             val selected = target
@@ -214,14 +262,14 @@ open class WindowPort(
                 } else if (command.action == "swipe") {
                     if (truncated) throw Refused("unsafe_gesture")
                     val bounds = Rect().also(selected::getBoundsInScreen)
-                    if (!bounds.intersect(focus.bounds)) throw Refused("unsafe_gesture")
+                    if (!bounds.intersect(focus.layer(command.nodeId).bounds)) throw Refused("unsafe_gesture")
                     try {
                         dispatchSwipe(bounds, command.value, exclusions) {
                             focus { current ->
                                 try {
-                                    if (current.packageName?.toString() != this.target) throw Refused("wrong_target")
+                                    if (current.any { it.packageName?.toString() != this.target }) throw Refused("wrong_target")
                                 } finally {
-                                    if (Build.VERSION.SDK_INT < 33) current.recycle()
+                                    if (Build.VERSION.SDK_INT < 33) current.forEach { it.recycle() }
                                 }
                             }.also {
                                 if (it != focus || revision != start) throw Refused("stale_snapshot")
@@ -256,8 +304,8 @@ open class WindowPort(
             return result
         } finally {
             if (Build.VERSION.SDK_INT < 33) {
-                if (target !== root) target?.recycle()
-                root.recycle()
+                if (roots.none { it === target }) target?.recycle()
+                roots.forEach { it.recycle() }
             }
         }
     }

@@ -418,8 +418,12 @@ class Session:
                 return failure("일시 단절 · 결과 미확인. 재전송하지 말고 60초 내 android_connection_status → android_screen.")
             self.close()
             return state(False) if name == STATE["name"] else failure("통신 중단. 재전송하지 않습니다.")
-        except Exception:
+        except Exception as error:
+            # Diagnostics only: the class and message, never request headers or tokens.
+            print(f"[bridge] {stage} {name}: {type(error).__name__}: {str(error)[:200]}", file=sys.stderr, flush=True)
             self.close()
+            if "unexpected HTTP 401" in str(error) and name not in (END["name"], STATE["name"]):
+                return failure("기기 권한이 종료됐습니다(잠금·화면 꺼짐·만료·철회). 재전송하지 않았습니다. 기기 상태를 확인한 뒤 새로 연결하세요.")
             if name == END["name"]:
                 return failure("기기 종료 미확인 · 재전송하지 않고 연결을 닫았습니다.")
             if name == STATE["name"]:

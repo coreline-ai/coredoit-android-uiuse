@@ -169,7 +169,8 @@ class ControlEngine(
             if (deadline - System.nanoTime() <= 0) throw Refused("timeout")
             val frame = exclusive {
                 val current = read()
-                if (current.nodes.any { it.text == text }) return publish(current)
+                // Same rule as find: many apps label controls only through descriptions.
+                if (current.nodes.any { it.text == text || it.description == text }) return publish(current)
                 current
             }
             val left = deadline - System.nanoTime()

@@ -11,6 +11,18 @@ class WindowCaptureTest {
         assertEquals(1 to 1280, WindowCapture.scaled(1, 3000))
     }
 
+    @Test fun cropsOnlyThinEdgeSystemBars() {
+        // K8 Android 14: a 42px status bar over a full-screen 1920x1200 app window.
+        assertArrayEquals(intArrayOf(0, 42, 1920, 1200), WindowCapture.edgeCrop(0, 0, 1920, 1200, 0, 0, 1920, 42))
+        assertArrayEquals(intArrayOf(0, 0, 1920, 1116), WindowCapture.edgeCrop(0, 0, 1920, 1200, 0, 1116, 1920, 1200))
+        assertArrayEquals(intArrayOf(96, 0, 1920, 1200), WindowCapture.edgeCrop(0, 0, 1920, 1200, 0, 0, 96, 1200))
+        assertArrayEquals(intArrayOf(0, 0, 1824, 1200), WindowCapture.edgeCrop(0, 0, 1920, 1200, 1824, 0, 1920, 1200))
+        // Thick, floating or covering windows are never cropped.
+        assertNull(WindowCapture.edgeCrop(0, 0, 1920, 1200, 0, 0, 1920, 200))
+        assertNull(WindowCapture.edgeCrop(0, 0, 1920, 1200, 100, 500, 400, 540))
+        assertNull(WindowCapture.edgeCrop(0, 0, 1920, 1200, 0, 0, 1920, 1200))
+    }
+
     @Test fun rejectsPasswordVariantsWithFlags() {
         for (type in listOf(0x81, 0x91, 0xe1, 0x12)) {
             assertTrue(WindowCapture.password(type or 0x20000))
