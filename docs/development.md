@@ -49,7 +49,7 @@ flutter build apk --release
 
 ### 과거 K8 개발 환경 전용 예시
 
-아래 절차는 아이뮤즈 뮤패드 K8(IM-H842) 개발 환경 전용이다. 다른 기기에 적용하지 않는다. 예시의 전용 ADB 포트는 5041이다. 아래 명령은 매번 해당 포트에서 태블릿의 모델명과 전송 ID를 확인하고 일치하지 않으면 중단한다.
+아래 절차는 아이뮤즈 뮤패드 K8(IM-H842) 개발 환경 전용이다. 다른 기기에 적용하지 않는다. K8은 [현재 계획](../dev-plan/implement_20261221_113650.md)의 첫 기준 기기이기도 하다. 이 ADB 절차는 설치·준비·진단에만 쓴다. 그 결과를 외부 AI 실사용 증거로 세지 않으며, 실증은 USB를 분리하고 ADB 포워딩 없이 진행한다. 예시의 전용 ADB 포트는 5041이다. 아래 명령은 매번 해당 포트에서 태블릿의 모델명과 전송 ID를 확인하고 일치하지 않으면 중단한다.
 
 ```sh
 coredoit_tablet_adb() {
@@ -117,6 +117,8 @@ coredoit_tablet_adb shell am instrument -w -e device true -e rounds 10 com.cored
 
 ## Tailscale 전용 APK로 연결하기
 
+> 종전 Tailnet 디버그 빌드의 세션 토큰 방식 절차다. 일반 네트워크판은 README의 **이 설정으로 사설망 시작**과 번호 확인, [사설망 브리지](../tool/smoke/README.md#표준-엔진-브리지)를 따른다.
+
 1. Android 10 이상 arm64 태블릿에 `build/app/outputs/tailnet/coredoit-tailnet-arm64-debug.apk`와 Fixture를 설치한다. 개발용 서명을 사용하며 기존 앱과 같은 패키지를 업데이트한다. Tailscale 연결은 자동으로 시작되지 않는다.
 2. 접근성 서비스의 연결 상태를 확인하고 **Coredoit Fixture**를 선택한 다음 읽기 전용 세션을 시작한다.
 3. **Tailnet 연결 → 이번 세션 연결**을 누른다. 최초 등록 또는 인증 만료 시 브라우저에서 로그인한다. 기기 승인이 필요할 수 있다. 인증 절차 제한은 5분이고 로컬 세션은 시작부터 10분이다.
@@ -152,6 +154,9 @@ coredoit_tablet_adb shell am instrument -w -e device true -e rounds 10 com.cored
 ChatGPT는 고정 클라이언트와 https://chatgpt.com/oauth/client.json 메타데이터 검증을 지원한다. Claude는 고정 클라이언트와 [공식 메타데이터](https://claude.ai/oauth/mcp-oauth-client-metadata)를 지원한다. Gemini와 Grok은 각 서비스가 직접 발급한 공개 클라이언트 ID와 정확한 HTTPS 콜백을 확인한 경우에만 Gradle 프로젝트 속성 `COREDOIT_GEMINI_ID`, `COREDOIT_GEMINI_REDIRECT` 또는 `COREDOIT_GROK_ID`, `COREDOIT_GROK_REDIRECT` 쌍을 설정한다. 비밀키를 넣지 않는다. 이 설정만으로 서비스 호환성을 보장하지 않는다.
 
 ## 로컬 고급 세션 (실험용)
+
+> OCR, 작업 알림, 스크롤 반복, 기기 AI는 기존 구현과 회귀 검사만 유지한다. [AGENTS.md](../AGENTS.md)에 따라 신규 확장은 보류하며 현재 계획의 검증 경로가 아니다.
+
 일반 **세션 시작**은 기존 도구 13개를 유지한다. **로컬 고급 세션 시작**에서는 이번에 필요한 기능만 선택한다. 화면 이미지와 탐색 기능은 네트워크에서도 선택할 수 있다. 앱 전환은 기기·사설망에만, OCR·반복 작업은 로컬에만 허용된다. USB 인증 토큰을 가진 클라이언트는 승인한 앱 전체를 대상으로 작업할 수 있다.
 
 | 추가 도구 | 호출과 제한 |

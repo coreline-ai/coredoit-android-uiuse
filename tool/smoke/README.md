@@ -1,5 +1,18 @@
 # Android MCP 검증 클라이언트
 
+## 어떤 브리지를 쓰나
+
+브리지는 MCP 요청을 전달하고 연결·범위만 확인한다. 다음 동작, 순서, 정답은 정하지 않는다. 도구별 노출 조건은 [도구 표면](../../docs/engine-release.md#도구-표면)을 따른다.
+
+| 목적 | 기기 설정 | 브리지 | 문서 위치 |
+|---|---|---|---|
+| 일반 앱 한 개 읽기·동작 (일반 네트워크판, 무선) | 앱 하나 + 읽기 전용 / 탐색과 동작 요청 / 전체 제어 중 하나 | `codex_private.py --package <패키지> --scope read·browse·control` | [실사용 앱 한정 사설망 브리지](#실사용-앱-한정-사설망-브리지) |
+| 같은 앱 반복 읽기·목록 수집·이미지 시험 묶음 | 무선 연결 대기 또는 단일 앱 탐색·이미지 | `codex_private.py --package <패키지> --batch [--scope scroll·collect·browse]` | [사설망 테스트 묶음](#사설망-테스트-묶음) |
+| 허용 앱 실행과 전면 확인만 | 앱 실행 전용 · 무선 | `codex_private.py --launch-only` | [실행 전용 사설망](#실행-전용-사설망) |
+| 개발·진단 (USB판) | 기기에서 승인한 세션 | `codex_usb.py` | [Codex USB](#codex-usb--p11-또는-k8) |
+
+`--scope control`은 전체 제어 세션, `--scope browse`는 탐색 모드(전체 제어 꺼짐)를 요구한다. `--workflow`, `PREPARE_PRIVATE_*`, Fixture·Keep 전용 절차는 과거 P11 실험판 기록이며 현재 계획의 검증 경로가 아니다.
+
 ## 실행 전용 사설망
 
 `codex_private.py --notice <번호표시기> --launch-only`는 화면/USB/공개 OAuth 브리지와 다른 계약이다. 앱 목록은 기기에서 고른다. 패키지를 CLI에 하드코딩하지 않는다. 연결은 명시적인 android_connect로만 시작하며 화면 공유를 요청하지 않는다.

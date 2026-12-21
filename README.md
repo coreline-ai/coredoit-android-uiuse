@@ -5,12 +5,12 @@
 ![MCP Streamable HTTP](https://img.shields.io/badge/MCP-Streamable_HTTP-2563eb)
 [![Engine scope](https://github.com/coreline-ai/coredoit-android-uiuse/actions/workflows/engine-scope.yml/badge.svg?branch=main)](https://github.com/coreline-ai/coredoit-android-uiuse/actions/workflows/engine-scope.yml)
 
-**Android 기기에서 실행되는 MCP 서버입니다.** 외부 AI가 허용된 앱의 화면을 읽고 다음 행동을 결정합니다. Android는 권한과 화면이 여전히 유효한지 확인한 뒤 명령을 실행합니다.
+**Android 기기에서 실행되는 MCP 서버입니다.** 외부 AI 서비스에 MCP로 연결하면 AI가 MCP 도구로 화면을 보고 탭·입력·스크롤·앱 열기를 요청해 Android를 컴퓨터 유즈처럼 사용합니다. 다음 행동과 완료 여부는 외부 AI가 정하고, Android는 권한과 화면이 여전히 유효한지 확인한 뒤 명령을 실행합니다.
 
 [시작하기](#처음-사용하는-분께) · [엔진 흐름](#엔진-호출-순서) · [도구 목록](#mcp-도구) · [빌드](docs/engine-release.md#재빌드) · [검증 기록](docs/engine-state.md)
 
 > [!IMPORTANT]
-> **배포 후보 · 개발 키 서명** — P11에서 사설망 MCP로 계산기 실행, 화면 조회, 숫자 클릭 및 입력란 변화를 확인했습니다. 최종 계산과 이미지 확인은 별도 ADB 대조 시험입니다. 실제 JPEG 수신부터 계산 완료까지 MCP만으로 검증한 것은 아닙니다.
+> **배포 후보 0.2.1+4 · 개발 키 서명** — 일반판에서는 USB를 분리한 P11에서 외부 AI가 계산기 키패드 이미지를 받아 위치를 고르고 화면 변화를 확인했습니다. 외부 AI가 일반 앱 업무를 처음부터 끝까지 스스로 끝내는 과정은 아직 검증 중입니다. 앱 업무 시나리오 성공 기록은 별도 실험판 결과입니다. [빌드별 실증 근거](docs/engine-state.md#실증-근거-요약)
 
 ## 연결 방식 선택
 
@@ -137,10 +137,11 @@ sequenceDiagram
 | 관찰·검색·대기 | `android_screen`, `android_find`, `android_wait` |
 | 앱과 화면 이동 | `android_open_app`, `android_back`, `android_home` |
 | 요소 조작 | `android_click`, `android_long_click`, `android_type`, `android_scroll`, `android_swipe` |
-| 선택 기능 | `android_screenshot`, `android_switch_app` |
-| [텍스트 읽기 확장](docs/text-mcp.md) | `android_observe`, `android_text_read`, `android_collect_text`, `android_collect_next`, `android_collect_stop` |
+| 선택 기능 | `android_screenshot`, `android_switch_app`, `android_end_batch` |
+| [텍스트 읽기 확장](docs/text-mcp.md) | `android_observe`, `android_text_read`, `android_collect_text`, `android_collect_next`, `android_collect_stop`, `android_text_select`, `android_text_copy` |
+| [앱 실행 전용](#화면을-공유하지-않고-앱만-열기) | `android_status`, `android_list_apps`, `android_find_app`, `android_open_app`, `android_current_app`, `android_end_batch` |
 
-기본 13개와 선택 도구는 세션에 따라 달라집니다. Codex 브리지의 연결 관리 도구는 Android 서버의 도구와 별개입니다. `tools/list`에 이름이 보이더라도 실행 권한은 `android_status`와 기기 설정으로 확인하세요.
+기본 13개와 선택 도구는 세션에 따라 달라집니다. 연결·권한별 노출 조건은 [도구 표면](docs/engine-release.md#도구-표면)에 정리했습니다. Codex 브리지의 연결 관리 도구는 Android 서버의 도구와 별개입니다. `tools/list`에 이름이 보이더라도 실행 권한은 `android_status`와 기기 설정으로 확인하세요.
 
 > [!WARNING]
 > 전체 제어는 탐색 모드와 달리 클릭·입력을 즉시 실행할 수 있습니다. 필요한 권한만 선택하고, 연결이 끊어진 경우 이전 명령부터 다시 보내지 마세요. 코드·토큰·개인 화면을 이슈에 첨부하지 마세요.
@@ -187,4 +188,5 @@ sequenceDiagram
 | [네트워크](network/README.md) | 사설망 및 별도 공개 경로 |
 
 - [빌드·권한별 지원 범위](docs/engine-release.md) · [Codex 브리지](tool/smoke/README.md) · [개발 및 기기별 검증](docs/development.md)
-- [개발 기준](AGENTS.md) · [작업 인계 및 실측 기록](docs/engine-state.md)
+- [개발 기준](AGENTS.md) · [작업 인계 및 실측 기록](docs/engine-state.md) · [현재 개발 계획](dev-plan/implement_20261221_113650.md)
+- 어떤 문서가 무엇의 기준인지는 인계 기록의 [문서 지도](docs/engine-state.md#문서-지도)를 봅니다.

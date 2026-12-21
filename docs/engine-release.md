@@ -1,9 +1,9 @@
-# Coredoit Android Use · P0–P1 배포 후보
+# Coredoit Android Use · 연결별 지원 범위와 도구 표면
 
 **기기가 화면을 관찰하고 명령을 실행한다. 외부 MCP 클라이언트가 다음 행동과 업무 완료를 판단한다.**
-이 문서는 일반판 기준이다. 앱별 정답이나 특정 기기용 실험은 일반판의 동작 계약이 아니다.
+이 문서는 일반판 0.2.1+4 기준이다. 앱별 정답이나 특정 기기용 실험은 일반판의 동작 계약이 아니다.
 
-> 아래는 종전 배포 후보 기준입니다. 별도 빌드 visual-v1의 [텍스트 계약](text-mcp.md)과 [시각 제어·반복 읽기·실증 기준](visual-mcp.md)을 우선합니다. 기존 배포 파일과 체크섬을 대체하지 않습니다.
+> 연결·권한별 지원 범위와 도구 표면은 이 문서를 기준으로 한다. 세부 호출 규칙은 [텍스트 계약](text-mcp.md)과 [시각 제어·반복 읽기·묶음 계약](visual-mcp.md), 실증 여부는 [인계 기록](engine-state.md#실증-근거-요약)을 따른다. 아래 표의 “가능”은 구현 범위를 뜻하며 실기기 검증 완료를 뜻하지 않는다.
 
 ## 업데이트 배포 규칙
 
@@ -32,8 +32,27 @@
 | 탐색 모드의 앱 실행·클릭·입력 | 건별 확인 | 건별 확인 | 동작 요청 권한 및 기기 허용 후 건별 확인 |
 | 미리 선택한 앱 간 전환 | 최대 4개 중 한 앱씩 | 동일 | 불가 |
 | 별도 전체 제어 | 고급 설정 | 별도 허용 시 가능 | 불가 |
+| 텍스트 읽기 확장 | 선택 시 가능 | 선택 시 가능 | 선택 시 가능, 실증 없음 |
+| 이미지 좌표 동작 (`android_frame`, `android_tap` 등) | 일반 USB판 탐색 + 이미지 | 탐색 + 이미지 | 불가 |
+| 반복 읽기 대기·묶음 종료 | 불가 | 무선 연결 대기에서만 | 불가 |
+| 앱 실행 전용 | 불가 | 앱 실행 전용 · 무선에서만 | 불가 |
 
-전체 제어는 클릭·입력도 즉시 실행할 수 있어 탐색 모드와 다르다. 인터넷은 기본적으로 비공개이며 공개 시 인증 페이지에는 인터넷 사용자가 접근할 수 있다. OAuth 읽기는 `phone:read`, 동작 요청은 추가로 `phone:request`와 기기 설정이 필요하다. **읽기 전용으로 등록된 기존 클라이언트의 권한은 자동으로 확대되지 않는다.** 공개 연결을 켜도 사설망의 앱 그룹을 공개하지 않는다. 공개 전용 주소는 같은 Tailnet에서 사설 주소로 해석될 경우 연결되지 않을 수 있다. 사설 연결과 공개 연결을 동시에 열지 않는다.
+탐색 모드와 전체 제어는 같은 세션에서 함께 켤 수 없다. 이미지는 모든 모드에서 장마다, 좌표 동작은 건마다 기기 승인이 필요하다. 승인 없이 이어지는 동작은 탐색의 스크롤과 전체 제어의 노드 동작뿐이다. 전체 제어는 클릭·입력도 즉시 실행할 수 있어 탐색 모드와 다르다. 인터넷은 기본적으로 비공개이며 공개 시 인증 페이지에는 인터넷 사용자가 접근할 수 있다. OAuth 읽기는 `phone:read`, 동작 요청은 추가로 `phone:request`와 기기 설정이 필요하다. **읽기 전용으로 등록된 기존 클라이언트의 권한은 자동으로 확대되지 않는다.** 공개 연결을 켜도 사설망의 앱 그룹을 공개하지 않는다. 공개 전용 주소는 같은 Tailnet에서 사설 주소로 해석될 경우 연결되지 않을 수 있다. 사설 연결과 공개 연결을 동시에 열지 않는다.
+
+## 도구 표면
+
+세션 설정에 따라 Android 서버가 인증 후 `tools/list`에 내놓는 도구가 달라진다. 이름이 보여도 실행 가능 여부는 `android_status`의 권한 값으로 확인한다. 브리지의 오프라인 목록은 후보일 뿐이다.
+
+| 표면 | 도구 | 노출 조건 |
+|---|---|---|
+| 기본 13개 | `android_status`, `android_list_apps`, `android_screen`, `android_find`, `android_wait`, `android_open_app`, `android_back`, `android_home`, `android_click`, `android_long_click`, `android_type`, `android_scroll`, `android_swipe` | 모든 화면 세션. 동작은 읽기 전용·탐색·전체 제어 권한에 따라 거절, 건별 승인 또는 즉시 실행 |
+| 텍스트 확장 7개 | `android_observe`, `android_text_read`, `android_collect_text`, `android_collect_next`, `android_collect_stop`, `android_text_select`, `android_text_copy` | 텍스트 읽기 확장 선택. 목록 이동과 기기 선택·클립보드 복사는 탐색 권한과 별도 확인 필요 |
+| 시각 제어 7개 | `android_launcher`, `android_frame`, `android_tap`, `android_long_press`, `android_drag`, `android_swipe_at`, `android_scroll_at` | `android_launcher`는 사설·로컬 탐색, 나머지는 탐색 + 이미지 공유. 공개 OAuth 제외 |
+| 선택 도구 | `android_screenshot`, `android_switch_app`, `android_end_batch` | 각각 이미지 공유, 앱 전환(공개 불가), 사설 무선 대기 |
+| 앱 실행 전용 6개 | `android_status`, `android_list_apps`, `android_find_app`, `android_open_app`, `android_current_app`, `android_end_batch` | 앱 실행 전용 · 무선. 화면 읽기·입력·이미지 도구 없음. 브리지 연결 관리 3개와 합쳐 클라이언트에는 9개로 보인다 |
+| 로컬 고급 세션 전용 | `android_ocr` | 기기 로컬에서만. AGENTS.md에 따라 신규 확장 보류 |
+
+브리지의 연결 관리 도구(`android_connect`, `android_connection_status`, `android_disconnect`)는 Android 서버 도구가 아니다.
 
 ## 외부 AI가 확인할 계약
 
@@ -48,7 +67,7 @@
 
 - **빌드 및 회귀**: Flutter 분석·위젯 테스트, Kotlin 단위 테스트, Android 기기 테스트 소스 컴파일, Go 모듈 검사·테스트, Python 브리지·범위 검사. 기기 테스트 소스 컴파일은 기기 테스트 실행을 의미하지 않는다.
 - **MCP 전송**: [ImageWireTest](../android/app/src/test/kotlin/com/coredoit/coredoit_android_use/mcp/ImageWireTest.kt)에서 실제 인증된 루프백 HTTP/MCP 경로로 승인 대기 → JVM에서 생성한 JPEG 전달 및 재디코딩 → 권한 철회 후 401을 확인한다. 실기기 스크린샷 생성이나 ChatGPT 수신 성공을 의미하지 않는다.
-- **미검증**: P11에 네트워크판을 업데이트해 관리 화면 실행까지 확인했다. 인터넷 공개는 하지 않았다. 일반 앱에서 실제 캡처를 외부 AI가 해석해 다음 동작을 바꾸고 새 화면으로 결과를 확인하는 전 과정, 최초 설치자의 단독 사용성, 제조사별 호환성은 아직 확인되지 않았다. [이전 외부 AI 검증](engine-state.md)은 별도 실험판의 기록이다.
+- **실기기**: 일반 네트워크판에서는 P11 계산기 키패드 이미지로 외부 AI가 위치를 고르고 화면 변화를 확인한 기록까지 있다. 외부 AI가 일반 앱 업무를 처음부터 끝까지 스스로 끝내는 과정, 최초 설치자의 단독 사용성, 제조사별 호환성은 아직 확인되지 않았다. 빌드별 근거와 실험판 기록의 구분은 [인계 기록](engine-state.md#실증-근거-요약)에 있다.
 
 ## 재빌드
 
@@ -77,9 +96,4 @@ build_apk usb
 shasum -a 256 build/distributions/*.apk
 ```
 
-생성 경로는 Git 추적 밖의 `build/distributions/`이다. 아래 값은 이번 빌드 파일 기준으로, 서명 키·환경이 달라지면 달라질 수 있다.
-
-```text
-b4dd93b22991e6ce2f5f2ec93bd610a0cfa05303f531f449afb5548a5287f895  coredoit-android-use-network-arm64.apk
-9fc6b4a87a5eca2414f42f6e04326bf9e3a35eabb371206c77374591e8d77cd2  coredoit-android-use-usb-arm64.apk
-```
+생성 경로는 Git 추적 밖의 `build/distributions/`이다. 서명 키와 환경이 달라지면 해시도 달라진다. 빌드할 때마다 같은 폴더에 `SHA256SUMS`를 남긴다. [인계 기록](engine-state.md)에는 버전, 경로, 설치 여부만 적는다. 종전 배포 후보의 해시는 [보관본](engine-history.md#종전-배포-후보-체크섬)으로 옮겼다.
