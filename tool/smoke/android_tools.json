@@ -81,11 +81,15 @@
     {
       "name": "android_screen",
       "inputSchema": {
-        "properties": {},
+        "properties": {
+          "format": {
+            "type": "string"
+          }
+        },
         "required": [],
         "type": "object"
       },
-      "description": "Read the current UI. Optional previousScreenId and treeChanged compare complete screen reads, not pixels or persistence. Verify the expected result before claiming completion."
+      "description": "Read the current UI. Optional previousScreenId and treeChanged compare complete screen reads, not pixels or persistence. Verify the expected result before claiming completion. format=compact (recommended) leaves out empty fields and layout-only nodes; ids stay valid."
     },
     {
       "name": "android_wait",

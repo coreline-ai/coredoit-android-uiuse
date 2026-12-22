@@ -286,14 +286,14 @@ class Session:
                     return failure("복구 시간 만료. 새 연결 승인이 필요합니다.")
                 # Only a caller requesting a new screen can complete recovery.
                 # No pairing, cached response or blind retry of the interrupted command.
-                if self.resume_reads and phase == "status" and name == "android_screen" and args == {}:
+                if self.resume_reads and phase == "status" and name == "android_screen" and isinstance(args, dict) and set(args) <= {"format"}:
                     check = self.call(dict(name="android_status", arguments={}), ident)
                     if check.get("isError") or not self.client or not self.recover or time.monotonic() >= until:
                         self.close()
                         return failure("세션 확인 실패. 중단된 작업은 재전송하지 않았습니다.")
                     phase = self.recover[1]
                 if params["name"] != "android_status" and not (
-                        phase == "screen" and name == "android_screen" and args == {}):
+                        phase == "screen" and name == "android_screen" and isinstance(args, dict) and set(args) <= {"format"}):
                     return failure("동작 재전송 금지. android_connection_status 확인 후 android_screen을 요청하세요.")
             if name == "android_switch_app" and (
                     not isinstance(args, dict) or not isinstance(args.get("package"), str)
@@ -410,7 +410,7 @@ class Session:
                 self.recover = (time.monotonic() + 60, "status")
                 # A fresh, argument-free observation only. Recovery first checks the
                 # original device, package and scope. A second fault closes the session.
-                if self.resume_reads and name == "android_screen" and args == {}:
+                if self.resume_reads and name == "android_screen" and isinstance(args, dict) and set(args) <= {"format"}:
                     time.sleep(0.5)
                     return self.call({"name": "android_screen", "arguments": {}}, str(ident) + "-fresh")
                 if self.resume_reads:

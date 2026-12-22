@@ -210,6 +210,24 @@ class ScrollCollectorTest {
         assertEquals(JsonPrimitive("context_changed"), page["gaps"]!!.jsonArray.single())
     }
 
+    @Test fun workLimitsAboveTheMaximumAreLowered() {
+        assertEquals(10, buildJsonObject { put("maxScrolls", 20) }.number("maxScrolls", 10, 3))
+        assertEquals(3, buildJsonObject { }.number("maxScrolls", 10, 3))
+        assertEquals(7, buildJsonObject { put("maxScrolls", 7) }.number("maxScrolls", 10, 3))
+        for (bad in listOf(JsonPrimitive(0), JsonPrimitive(-1), JsonPrimitive("5"), JsonPrimitive(2.5)))
+            assertEquals("invalid_arguments", assertThrows(Refused::class.java) {
+                buildJsonObject { put("maxScrolls", bad) }.number("maxScrolls", 10, 3)
+            }.code)
+        // A collection asked for more scrolls than one batch allows still starts, capped at 10.
+        val page = collector.start(engine, buildJsonObject {
+            put("snapshotId", engine.screen().snapshotId); put("nodeId", "1"); put("direction", "forward"); put("maxScrolls", 20)
+        })
+        assertEquals(JsonPrimitive("ready"), page["stopReason"])
+        val batch = next(page)
+        assertEquals(JsonPrimitive(10), batch["scrollCount"])
+        assertEquals(10, moves)
+    }
+
     @Test fun rowsCutByTheListEdgeStillShowContinuity() {
         fun row(id: Int, value: String, t: Int, b: Int) = Node("0.$id",value,"",emptyList(),"0 $t 10 $b","item")
         val list = Box(0, 100, 10, 200)

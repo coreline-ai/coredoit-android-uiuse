@@ -184,11 +184,13 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
         }
         val lease = engine.actionLease()
         val valid = { owner == local.actionOwner() && local.engine === engine && lease() && frameLease() }
+        // A frame that runs out mid-gesture is expired, not stale: the AI should take a new one.
+        fun ended(): Nothing = if (SystemClock.elapsedRealtime() >= mark.until) throw Refused("frame_expired") else stale()
         fun fresh() = engine.consumeForCapture(engine.screen().snapshotId)
         // A frame reused in autonomous mode checks only what this gesture can reach against the image.
         val continuing = mark.uses > 0
         val reviewed = checked(engine,fresh(),mark.shape.crop) { frame,current ->
-            if (!valid() || current.engine !== mark.engine) stale()
+            if (!valid() || current.engine !== mark.engine) ended()
             if (continuing) mark.state.compareContinuation(current.state,guard)
             else mark.state.compare(current.state,afterReview=false,guard=guard)
             val preview = frame.bitmap.copy(Bitmap.Config.ARGB_8888,true) ?: stale()
@@ -211,7 +213,7 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
         val last = fresh()
         var deadline = Long.MAX_VALUE
         fun send() = checked(engine,last,mark.shape.crop) { _,current ->
-            if (!valid() || current.engine !== mark.engine) stale()
+            if (!valid() || current.engine !== mark.engine) ended()
             reviewed.compare(current.state,afterReview=true,guard=guard)
             val g = mark.shape
             fun rect(b: Box) = Rect(b.l,b.t,b.r,b.b)
@@ -219,7 +221,8 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
                 val service = ControlService.instance ?: stale()
                 WindowCapture.validate(service,last,rect(g.area),valid)
                 engine.assertCurrent(last.screen)
-                if (!valid() || SystemClock.elapsedRealtime() >= deadline || display(service) != Triple(g.width,g.height,g.rotation)) stale()
+                if (!valid()) ended()
+                if (SystemClock.elapsedRealtime() >= deadline || display(service) != Triple(g.width,g.height,g.rotation)) stale()
             }
         }
         send()

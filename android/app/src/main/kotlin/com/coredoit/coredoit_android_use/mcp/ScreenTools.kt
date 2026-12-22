@@ -64,6 +64,34 @@ private fun Outcome.response(settled: ControlEngine.Settled? = null) = result(bu
     }
 }, error = outcome !in setOf("sent", "pending_approval"))
 
+/**
+ * The same screen in fewer characters: empty and default fields are left out, layout-only nodes
+ * (no text, description or action) are skipped, and the target package prefix is dropped from
+ * resource ids. Node ids and the snapshotId stay valid for actions.
+ */
+private fun Snapshot.compactResponse() = result(buildJsonObject {
+    put("snapshotId", snapshotId)
+    previousScreenId?.let { put("previousScreenId", it) }
+    treeChanged?.let { put("treeChanged", it) }
+    put("package", screen.packageName)
+    put("windowId", screen.windowId)
+    put("truncated", screen.truncated)
+    val prefix = screen.packageName + ":id/"
+    putJsonArray("nodes") {
+        for (node in screen.nodes) {
+            if (node.text.isEmpty() && node.description.isEmpty() && node.actions.isEmpty()) continue
+            addJsonObject {
+                put("id", node.id)
+                if (node.text.isNotEmpty()) put("text", node.text)
+                if (node.description.isNotEmpty() && node.description != node.text) put("description", node.description)
+                if (node.actions.isNotEmpty()) put("actions", JsonArray(node.actions.map { JsonPrimitive(it) }))
+                put("bounds", node.bounds)
+                if (node.resource.isNotEmpty()) put("resource", node.resource.removePrefix(prefix))
+            }
+        }
+    }
+})
+
 private fun Snapshot.response() = result(buildJsonObject {
     put("snapshotId", snapshotId)
     previousScreenId?.let { put("previousScreenId", it) }
@@ -102,8 +130,16 @@ internal fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog 
         val properties = buildJsonObject {
             for (field in fields) putJsonObject(field) {
                 when (field) {
-                    "count", "distance", "x", "y", "endX", "endY", "start", "end", "limit", "maxScrolls", "maxCharacters" -> put("type", "integer")
-                    "timeoutMs" -> if (name != "wait") put("type", "integer") else {
+                    // Declared limits match the checks, so a client can stay inside them.
+                    "maxScrolls" -> { put("type", "integer"); put("minimum", 1); put("maximum", 10) }
+                    "maxCharacters", "limit" -> { put("type", "integer"); put("minimum", 1); put("maximum", 12000) }
+                    "count" -> { put("type", "integer"); put("minimum", 1); put("maximum", 2) }
+                    "distance", "x", "y", "endX", "endY", "start", "end" -> put("type", "integer")
+                    "timeoutMs" -> if (name == "collect_text") {
+                        put("type", "integer")
+                        put("minimum", 1)
+                        put("maximum", 20000)
+                    } else if (name != "wait") put("type", "integer") else {
                         put("type", "integer")
                         put("minimum", 1)
                         put("maximum", 10000)
@@ -219,7 +255,8 @@ internal fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog 
                     result(buildJsonObject {
                         put("outcome","not_sent")
                         put("errorCode",e.code)
-                        put("next","reobserve_without_replaying")
+                        // Nothing was sent: observe again, then decide (a new gesture from new pixels is fine).
+                        put("next","observe_again_then_decide")
                         if (fresh != null && actionOwner == local?.actionOwner()) put("snapshotId",fresh.snapshotId)
                     },error=true)
                 }
@@ -403,8 +440,12 @@ internal fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog 
     register("find", "Return all exact text or description matches. Do not guess among duplicates.", listOf("text")) {
         this.find(it.string("text")).response()
     }
-    register("screen", "Read a fresh snapshot of the authorized screen.", emptyList()) {
-        this.screen().response()
+    register("screen", "Read a fresh snapshot of the authorized screen. format=compact (recommended) leaves out empty fields, layout-only nodes and the package prefix of resource ids; ids stay valid.",
+        listOf("format"), optional = listOf("format")) {
+        val format = if ("format" in it) it.string("format") else "full"
+        if (format != "full" && format != "compact") invalid()
+        val snapshot = this.screen()
+        if (format == "compact") snapshot.compactResponse() else snapshot.response()
     }
     register("wait", "Wait until a node's exact text or description appears.", listOf("text", "timeoutMs")) {
         this.waitFor(it.string("text"), it.timeout()).response()

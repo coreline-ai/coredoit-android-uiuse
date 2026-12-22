@@ -10,6 +10,44 @@ import org.junit.Test
 class McpScreenTest {
     private val testPort = testPort()
     private val grants = SessionManager({ it == "com.coredoit.fixture" }) { 0L }
+    @Test fun compactScreenKeepsWhatActionsNeed() {
+        val port = object : ScreenPort {
+            override fun read() = Screen("com.coredoit.fixture", 1, 1, listOf(
+                Node("0","","",emptyList(),"0 0 100 100",""),
+                Node("0.0","합계","합계",emptyList(),"0 0 50 10","com.coredoit.fixture:id/title"),
+                Node("0.1","","더하기",listOf("click"),"0 10 50 20","android:id/button1")), false)
+            override fun perform(expected: Screen, command: Command, allowed: () -> Boolean) = Outcome("sent")
+            override fun awaitChange(revision: Long, timeoutMs: Long) = Unit
+        }
+        val client = LoopbackClient(testPort) { grants.token }
+        val server = LocalMcpServer(ControlEngine(port, { grants.active }, { grants.control }, "com.coredoit.fixture"),
+            com.coredoit.coredoit_android_use.session.ActivityLog())
+        grants.start("com.coredoit.fixture", true)
+        server.startOn(testPort, grants::authorize)
+        try {
+            client.rpc("initialize", """{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}""")
+            client.rpc("notifications/initialized", "{}", 202)
+            val compact = client.call("screen", """{"format":"compact"}""")
+            val nodes = compact.getValue("nodes").jsonArray.map { it.jsonObject }
+            // The layout-only root is skipped; ids of the rest are unchanged.
+            assertEquals(listOf("0.0", "0.1"), nodes.map { it.getValue("id").jsonPrimitive.content })
+            assertEquals(JsonPrimitive("title"), nodes[0]["resource"])
+            assertNull(nodes[0]["description"])
+            assertNull(nodes[0]["actions"])
+            // Another package keeps its prefix, so ids are never ambiguous.
+            assertEquals(JsonPrimitive("android:id/button1"), nodes[1]["resource"])
+            assertEquals(JsonPrimitive("더하기"), nodes[1]["description"])
+            assertEquals(JsonPrimitive("sent"), client.call("click", """{"snapshotId":${compact["snapshotId"]},"nodeId":"0.1"}""")["outcome"])
+            assertEquals(JsonPrimitive("invalid_arguments"), client.call("screen", """{"format":"tiny"}""")["errorCode"])
+            val full = client.call("screen")
+            assertEquals(3, full.getValue("nodes").jsonArray.size)
+            assertTrue(client.call("screen", """{"format":"compact"}""").toString().length < full.toString().length)
+        } finally {
+            grants.stop()
+            server.stop()
+        }
+    }
+
     @Test fun sentActionsReturnTheSettledScreen() {
         var display = "0"
         var revision = 1L

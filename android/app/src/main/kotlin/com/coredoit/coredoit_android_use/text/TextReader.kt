@@ -13,10 +13,17 @@ internal fun JsonObject.str(key: String, default: String? = null): String {
     if (key !in this) return default ?: invalid()
     return (get(key) as? JsonPrimitive)?.takeIf { it.isString && it.content.length in 1..256 }?.content ?: invalid()
 }
+/**
+ * An upper bound on work (scrolls, characters, time). Above [max] it is lowered to [max], which
+ * only does less; below 1, non-integers and strings are invalid.
+ */
 internal fun JsonObject.number(key: String, max: Int, default: Int = max): Int {
     if (key !in this) return default
     val value = get(key) as? JsonPrimitive ?: invalid()
-    return value.takeUnless { it.isString }?.intOrNull?.takeIf { it in 1..max } ?: invalid()
+    if (value.isString) invalid()
+    val number = value.longOrNull ?: invalid()
+    if (number < 1) invalid()
+    return minOf(number, max.toLong()).toInt()
 }
 
 internal data class Box(val l: Int, val t: Int, val r: Int, val b: Int) {
