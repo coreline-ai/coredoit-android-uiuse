@@ -65,6 +65,7 @@ internal object StandbyPrompt {
             try {
                 dialog.show()
                 CoredoitStyle.apply(dialog)
+                CoredoitStyle.announce(dialog)
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
                 attempt.shown()
                 fun tick() {

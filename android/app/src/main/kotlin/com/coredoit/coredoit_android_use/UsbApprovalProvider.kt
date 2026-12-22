@@ -186,6 +186,7 @@ class UsbApprovalProvider : ContentProvider() {
                 try {
                     box.show()
                     CoredoitStyle.apply(box)
+                    CoredoitStyle.announce(box)
                     box.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
                     attempt.shown()
                     val decor = box.window!!.decorView

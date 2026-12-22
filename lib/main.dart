@@ -42,6 +42,10 @@ class _DashboardState extends State<_Dashboard> {
   ControlStatus? _state;
   String? _selected;
   String? _recent;
+  // Last session options (app identities and choices only; never grants) and live session info.
+  Map<Object?, Object?>? _last;
+  int? _remainingMs;
+  bool? _aiConnected;
   Map<String, String> _launchShortcut = const {};
   int _shortcutVersion = 0;
 
@@ -89,6 +93,79 @@ class _DashboardState extends State<_Dashboard> {
     } on MissingPluginException {
       // Older shell.
     }
+  }
+
+  Future<void> _loadLastSettings() async {
+    try {
+      final value = await localChannel.invokeMapMethod<Object?, Object?>(
+        'lastSettings',
+      );
+      if (mounted) setState(() => _last = value);
+    } on PlatformException {
+      if (mounted) setState(() => _last = null);
+    } on MissingPluginException {
+      // Older shell.
+    }
+  }
+
+  Future<void> _loadSessionInfo() async {
+    try {
+      final info = await localChannel.invokeMapMethod<Object?, Object?>(
+        'sessionInfo',
+      );
+      if (!mounted) return;
+      final remaining = info?['remainingMs'];
+      final connected = info?['aiConnected'];
+      setState(() {
+        _remainingMs = remaining is int ? remaining : null;
+        _aiConnected = connected is bool ? connected : null;
+      });
+    } on PlatformException {
+      // Session info is display only.
+    } on MissingPluginException {
+      // Older shell.
+    }
+  }
+
+  List<String> _strings(Object? value) =>
+      value is List ? value.whereType<String>().toList() : const [];
+
+  String _lastSummary(Map<Object?, Object?> last) {
+    final features = _strings(last['features']);
+    final control = last['control'] == true;
+    return [
+      _apps[last['target']]?.label ?? '${last['target']}',
+      control && features.contains('IMAGE')
+          ? '자율 모드'
+          : control
+          ? '전체 제어'
+          : features.contains('BROWSE')
+          ? '탐색'
+          : '읽기 전용',
+      if (features.contains('TEXT')) '텍스트 확장',
+      if (features.contains('IMAGE') && !control) '이미지 공유',
+      for (final name in _strings(last['apps']))
+        '+${_apps[name]?.label ?? name}',
+      if (last['private'] == true) '사설망',
+    ].join(' · ');
+  }
+
+  // Same options as the last session; the connection is still approved on the device each time.
+  Future<void> _startLast(Map<Object?, Object?> last) async {
+    if (_busy || _state?.active != false || _state?.connected != true) return;
+    final features = _strings(last['features']);
+    await _act(() async {
+      await localChannel.invokeMethod<void>('start', {
+        'target': last['target'],
+        'features': features,
+        'apps': _strings(last['apps']),
+        'private': last['private'] == true,
+        'control': last['control'] == true,
+      });
+      _features = features;
+      _selected = null;
+      _clearOptions();
+    });
   }
 
   Future<void> _remember(String? name) async {
@@ -201,12 +278,22 @@ class _DashboardState extends State<_Dashboard> {
         if (_state?.active == true && !status.active) {
           _clearOptions();
           _selected = null;
+          unawaited(_loadLastSettings());
+        }
+        if (!status.active &&
+            !(status.networkState?.startsWith('standby_') ?? false)) {
+          _remainingMs = null;
+          _aiConnected = null;
         }
         if (!reveal || !status.active || !status.connected) status.token = null;
         _state = status;
         _loading = false;
       });
       if (reattached && _features.isEmpty) unawaited(_restoreLocal(status));
+      if (status.active ||
+          (status.networkState?.startsWith('standby_') ?? false)) {
+        unawaited(_loadSessionInfo());
+      }
     } on Exception catch (error) {
       if (error is! PlatformException && error is! MissingPluginException) {
         rethrow;
@@ -240,6 +327,7 @@ class _DashboardState extends State<_Dashboard> {
         }
       });
       unawaited(_recentApp(version));
+      unawaited(_loadLastSettings());
       if (_visible && _state?.active != true) unawaited(_loadLaunchShortcut());
     } on PlatformException {
       if (!mounted || version != _appsVersion) return;
@@ -741,6 +829,21 @@ class _DashboardState extends State<_Dashboard> {
     final canStart = enabled && connected && selectable && _selected != null;
     final statusColor = active ? mint : muted;
     final recent = _apps[_recent];
+    // Offer the last options only while every app is unchanged and the network it used is ready.
+    Map<Object?, Object?>? lastReady;
+    final last = _last;
+    if (last != null) {
+      bool usable(Object? name) {
+        final item = _apps[name];
+        return item != null && !item.protectedApp && !item.fixed;
+      }
+
+      if (usable(last['target']) &&
+          _strings(last['apps']).every(usable) &&
+          (last['private'] != true || network == 'idle')) {
+        lastReady = last;
+      }
+    }
     final observed =
         _state?.events?.any(
           (line) => RegExp(
@@ -752,9 +855,13 @@ class _DashboardState extends State<_Dashboard> {
       active
           ? (observed
                 ? '화면 조회 성공'
-                : _state?.clientName == null
-                ? '기기 준비됨'
-                : 'AI 연결됨')
+                : _aiConnected == true || _state?.clientName != null
+                ? 'AI 연결됨'
+                : _aiConnected == false && network == 'connected'
+                ? 'AI 연결 대기 중'
+                : _aiConnected == false && network == 'starting'
+                ? '사설망 준비 중'
+                : '기기 준비됨')
           : !connected
           ? '처음 시작하기'
           : app == null
@@ -767,6 +874,16 @@ class _DashboardState extends State<_Dashboard> {
             '한 번만 설정하세요. 아래에서 Coredoit Android Use를 켠 뒤 돌아오면 다음 단계가 표시됩니다.',
           ),
         ] else if (!active) ...[
+          if (app == null && lastReady != null) ...[
+            Choice(
+              '지난 설정으로 시작',
+              Icons.replay_rounded,
+              highlight: true,
+              onPressed: !enabled ? null : () => _startLast(lastReady!),
+            ),
+            Text(_lastSummary(lastReady), style: label(13, color: muted)),
+            const SizedBox(height: 8),
+          ],
           if (app == null &&
               recent != null &&
               !recent.protectedApp &&
@@ -957,11 +1074,17 @@ class _DashboardState extends State<_Dashboard> {
                 Choice(
                   '이 설정으로 사설망 시작',
                   Icons.wifi,
-                  onPressed: canStart ? () => _guidedStart(private: true) : null,
+                  onPressed: canStart
+                      ? () => _guidedStart(private: true)
+                      : null,
                 ),
               ],
             ],
-            if (network == 'idle' && !_autonomous && !_browse && !_image && !_text)
+            if (network == 'idle' &&
+                !_autonomous &&
+                !_browse &&
+                !_image &&
+                !_text)
               Choice(
                 '무선 연결 대기 · 30분',
                 Icons.wifi,
@@ -973,28 +1096,51 @@ class _DashboardState extends State<_Dashboard> {
             ),
         ] else ...[
           Text(app?.label ?? package ?? '', style: label(18)),
-          Text(
-            observed
-                ? '이번 세션에서 화면 정보를 전달했습니다. 실제 작업 결과는 AI의 답변을 확인하세요.'
-                : _state!.clientName != null
-                ? '${_state!.clientName}에 화면 확인을 요청하세요.'
-                : '아직 AI 연결이 확인되지 않았습니다. 연결 방법을 선택하고 AI에서 이 기기를 연결한 뒤 대상 앱을 여세요.',
-          ),
-          if (_state!.control) const Text('전체 화면 제어 허용 · 동작이 즉시 실행됩니다.'),
+          // Status card: who is connected, what to do next, how long is left, what the AI did last.
+          if (_aiConnected == true)
+            Text(
+              '● AI 연결됨 · AI가 화면을 보고 조작할 수 있습니다.',
+              style: label(15, color: mint, weight: FontWeight.w500),
+            )
+          else if (_aiConnected == false &&
+              (network == 'connected' || network == 'starting')) ...[
+            Text(
+              network == 'starting'
+                  ? '○ 사설망 준비 중 · 몇 초 뒤 연결할 수 있습니다.'
+                  : '○ AI 연결 대기 중',
+              style: label(15, color: accent, weight: FontWeight.w500),
+            ),
+            const Text('1. 컴퓨터의 AI에게 “안드로이드에 연결해줘”라고 요청하세요.'),
+            const Text('2. 번호 창이 뜨면 컴퓨터와 같은 번호인지 보고 30초 안에 ‘승인하고 앱 열기’를 누르세요.'),
+          ] else
+            Text(
+              observed
+                  ? '이번 세션에서 화면 정보를 전달했습니다. 실제 작업 결과는 AI의 답변을 확인하세요.'
+                  : _state!.clientName != null
+                  ? '${_state!.clientName}에 화면 확인을 요청하세요.'
+                  : '아직 AI 연결이 확인되지 않았습니다. 연결 방법을 선택하고 AI에서 이 기기를 연결한 뒤 대상 앱을 여세요.',
+            ),
+          if (_remainingMs != null) ...[
+            const SizedBox(height: 8),
+            LinearProgressIndicator(
+              value: (_remainingMs! / 600000).clamp(0.0, 1.0),
+              color: _remainingMs! < 60000 ? rose : accent,
+              backgroundColor: line,
+              minHeight: 6,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '남은 시간 ${_remainingMs! ~/ 60000}분 ${(_remainingMs! % 60000) ~/ 1000}초 · 화면을 끄면 바로 종료됩니다.',
+              style: label(13, color: muted),
+            ),
+          ],
+          if (_state!.events?.isNotEmpty == true)
+            Text(
+              '최근 동작: ${_state!.events!.first}',
+              style: label(13, color: muted),
+            ),
           if (_state!.control && _features.contains('IMAGE'))
             const Text('자율 모드 · 화면 이미지와 위치 탭도 확인 없이 실행됩니다.'),
-          if (_features.contains('TEXT')) const Text('텍스트 읽기 확장 사용 중'),
-          // Autonomous sessions send images without a preview; only other image sessions confirm.
-          if (_features.contains('IMAGE') && !_state!.control)
-            const Text('이미지는 전송 전 확인합니다. 같은 영역 추가 허용은 최대 60초·2장입니다.'),
-          if (_features.contains('IMAGE') && _features.contains('BROWSE'))
-            const Text(
-              '기기·사설 연결에서 이미지 위치 동작을 요청할 수 있습니다. 표시된 위치를 확인하고 한 번씩 승인하세요.',
-            ),
-          if (_features.contains('BROWSE'))
-            const Text('탐색 모드 · 외부 AI는 동작 요청 허용 후 스크롤할 수 있습니다.'),
-          if (_features.contains('SWITCH'))
-            const Text('선택한 앱 간 전환 허용 · 사설망 또는 기기 전용'),
           if (package != null)
             Choice(
               '선택한 앱 열기',
@@ -1008,9 +1154,30 @@ class _DashboardState extends State<_Dashboard> {
                       }),
                     ),
             ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('권한 자세히'),
+            children: [
+              if (_state!.control) const Text('전체 화면 제어 허용 · 동작이 즉시 실행됩니다.'),
+              if (_features.contains('TEXT')) const Text('텍스트 읽기 확장 사용 중'),
+              // Autonomous sessions send images without a preview; only other image sessions confirm.
+              if (_features.contains('IMAGE') && !_state!.control)
+                const Text('이미지는 전송 전 확인합니다. 같은 영역 추가 허용은 최대 60초·2장입니다.'),
+              if (_features.contains('IMAGE') && _features.contains('BROWSE'))
+                const Text(
+                  '기기·사설 연결에서 이미지 위치 동작을 요청할 수 있습니다. 표시된 위치를 확인하고 한 번씩 승인하세요.',
+                ),
+              if (_features.contains('BROWSE'))
+                const Text('탐색 모드 · 외부 AI는 동작 요청 허용 후 스크롤할 수 있습니다.'),
+              if (_features.contains('SWITCH'))
+                const Text('선택한 앱 간 전환 허용 · 사설망 또는 기기 전용'),
+              const Text('10분이 지나거나 화면을 끄면 종료됩니다.'),
+            ],
+          ),
         ],
         const SizedBox(height: 8),
-        Text('10분이 지나거나 화면을 끄면 종료됩니다.', style: label(13, color: muted)),
+        if (!active)
+          Text('10분이 지나거나 화면을 끄면 종료됩니다.', style: label(13, color: muted)),
         if (_error != null) Text(_error!, style: label(14, color: rose)),
       ],
     );

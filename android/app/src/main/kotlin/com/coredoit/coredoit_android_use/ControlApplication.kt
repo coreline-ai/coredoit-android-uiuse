@@ -207,6 +207,43 @@ class ControlApplication : Application() {
         shortcut.writeText(listOf(app.name, app.uid, app.updated).joinToString(":"))
     }
 
+    // "Last settings": app identities and option choices only. Never grants, pairing, input or tokens;
+    // a changed or protected app hides the whole entry instead of substituting another app.
+    private val lastSettingsFile by lazy { File(noBackupFilesDir, "last-settings") }
+
+    internal fun saveLastSettings(target: String, control: Boolean, features: Set<Feature>, apps: Set<String>, private: Boolean) {
+        catalogWorker.execute {
+            runCatching {
+                val ids = (listOf(target) + apps.sorted()).map { name ->
+                    catalog.resolve(name).let { listOf(it.name, it.uid, it.updated).joinToString(":") }
+                }
+                lastSettingsFile.writeText(org.json.JSONObject()
+                    .put("apps", org.json.JSONArray(ids)).put("control", control)
+                    .put("features", org.json.JSONArray(features.map { it.name }.sorted()))
+                    .put("private", private).toString())
+            }
+        }
+    }
+
+    internal fun lastSettings(callback: (Map<String, Any>?) -> Unit) {
+        catalogWorker.execute {
+            val value = runCatching {
+                val json = org.json.JSONObject(lastSettingsFile.readText())
+                val ids = json.getJSONArray("apps").let { list -> List(list.length()) { list.getString(it) } }
+                val names = ids.map { hint ->
+                    val app = catalog.resolve(hint.substringBefore(':'))
+                    check(listOf(app.name, app.uid, app.updated).joinToString(":") == hint)
+                    app.name
+                }
+                val features = json.getJSONArray("features").let { list -> List(list.length()) { list.getString(it) } }
+                features.forEach { Feature.valueOf(it) }
+                mapOf("target" to names.first(), "apps" to names.drop(1), "features" to features,
+                    "control" to json.getBoolean("control"), "private" to json.getBoolean("private"))
+            }.getOrNull()
+            main.post { callback(value) }
+        }
+    }
+
     internal fun recent(callback: (String?) -> Unit) {
         catalogWorker.execute {
             val name = runCatching {
@@ -279,6 +316,17 @@ class ControlApplication : Application() {
             active && actions.enabled(), item?.id, item?.summary,
             if (active && publicMode) tailnet.dnsState else null,
             tailnet.setupState, auth?.clientName(), auth?.canRequest() == true)
+    }
+
+    /** For the session screen only: time left and whether an AI connection has been approved. */
+    fun sessionInfo(): Map<String, Any> {
+        standby?.let { window ->
+            return mapOf("remainingMs" to window.remainingMs(), "aiConnected" to (window.current() != null))
+        }
+        val active = server?.running == true && session.active && ControlService.ready()
+        if (!active) return emptyMap()
+        return mapOf("remainingMs" to session.remainingMs(),
+            "aiConnected" to (wireless != null || currentOAuth()?.clientName() != null))
     }
 
     fun checkSetup(callback: (Result<Unit>) -> Unit) =

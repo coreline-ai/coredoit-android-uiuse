@@ -109,10 +109,15 @@ class MainActivity : FlutterActivity(), ControlApi {
             runtime.start(target, control, { result ->
                 val epoch = idle + 1
                 fun ready() {
-                    if (!startPrivate) return reply.success(null)
+                    if (!startPrivate) {
+                        runtime.saveLastSettings(target, control, features, apps, false)
+                        return reply.success(null)
+                    }
                     runtime.connectNetwork({ connected ->
-                        if (connected.isSuccess) reply.success(null)
-                        else {
+                        if (connected.isSuccess) {
+                            runtime.saveLastSettings(target, control, features, apps, true)
+                            reply.success(null)
+                        } else {
                             runtime.stopIfCurrent(epoch)
                             reply.error("private_failed", null, null)
                         }
@@ -174,7 +179,7 @@ class MainActivity : FlutterActivity(), ControlApi {
         io.flutter.plugin.common.MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
             "coredoit/local").setMethodCallHandler { call, reply ->
             try {
-                check((call.method in setOf("features", "recent", "recentLaunch") || hasWindowFocus()) && !isFinishing)
+                check((call.method in setOf("features", "recent", "recentLaunch", "lastSettings", "sessionInfo") || hasWindowFocus()) && !isFinishing)
                 when (call.method) {
                     "recentLaunch" -> {
                         val idle = checkNotNull(runtime.idleEpoch())
@@ -215,6 +220,8 @@ class MainActivity : FlutterActivity(), ControlApi {
                     }
                     "features" -> reply.success(runtime.localOptions())
                     "recent" -> runtime.recent { reply.success(it) }
+                    "lastSettings" -> runtime.lastSettings { reply.success(it) }
+                    "sessionInfo" -> reply.success(runtime.sessionInfo())
                     "remember" -> {
                         runtime.remember(call.argument<String>("target"))
                         reply.success(null)

@@ -76,6 +76,22 @@ internal object CoredoitStyle {
         }
     }
 
+    /** A pairing number must be confirmed within 30 seconds: one haptic tick and the notification
+     * tone, so the request is noticed. No permission; a muted device stays silent. */
+    fun announce(dialog: AlertDialog) {
+        val decor = dialog.window?.decorView ?: return
+        decor.post {
+            runCatching {
+                // LONG_PRESS maps to a vibration on nearly every device (CONFIRM needs API 30 and a haptic map).
+                decor.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            }
+        }
+        runCatching {
+            android.media.RingtoneManager.getRingtone(dialog.context,
+                android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION))?.play()
+        }
+    }
+
     fun checkbox(box: CheckBox) {
         box.setTextColor(MUTED)
         box.buttonTintList = ColorStateList.valueOf(ACCENT)

@@ -415,8 +415,114 @@ void main() {
     // The active session says images go without a preview, never the opposite.
     await tester.pumpAndSettle();
     expect(find.text('자율 모드 · 화면 이미지와 위치 탭도 확인 없이 실행됩니다.'), findsOneWidget);
-    expect(find.text('이미지는 전송 전 확인합니다. 같은 영역 추가 허용은 최대 60초·2장입니다.'), findsNothing);
+    expect(
+      find.text('이미지는 전송 전 확인합니다. 같은 영역 추가 허용은 최대 60초·2장입니다.'),
+      findsNothing,
+    );
   });
+
+  testWidgets('last settings start the same session in one tap', (
+    tester,
+  ) async {
+    final api = FakeApi()..networkState = 'idle';
+    const channel = MethodChannel('coredoit/local');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final starts = <Map>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'lastSettings') {
+        return {
+          'target': 'org.example.notes',
+          'apps': <String>[],
+          'features': ['IMAGE', 'TEXT'],
+          'control': true,
+          'private': true,
+        };
+      }
+      if (call.method == 'start') {
+        starts.add(call.arguments as Map);
+        api.active = true;
+        api.control = true;
+        api.target = 'org.example.notes';
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    expect(find.text('테스트 노트 · 자율 모드 · 텍스트 확장 · 사설망'), findsOneWidget);
+    await tapText(tester, '지난 설정으로 시작');
+    expect(starts.single, {
+      'target': 'org.example.notes',
+      'features': ['IMAGE', 'TEXT'],
+      'apps': <String>[],
+      'private': true,
+      'control': true,
+    });
+  });
+
+  testWidgets('last private settings wait for the private network', (
+    tester,
+  ) async {
+    final api = FakeApi();
+    const channel = MethodChannel('coredoit/local');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'lastSettings') {
+        return {
+          'target': 'org.example.notes',
+          'apps': <String>[],
+          'features': ['IMAGE'],
+          'control': true,
+          'private': true,
+        };
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    expect(find.text('지난 설정으로 시작'), findsNothing);
+  });
+
+  testWidgets(
+    'session card shows the next step, time left and the connection',
+    (tester) async {
+      final api = FakeApi()
+        ..networkState = 'starting'
+        ..active = true
+        ..control = true
+        ..target = 'org.example.notes';
+      var connected = false;
+      const channel = MethodChannel('coredoit/local');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'sessionInfo') {
+          return {'remainingMs': 400000, 'aiConnected': connected};
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpAndSettle();
+      // While the private network comes up, the next steps are already shown.
+      expect(find.text('○ 사설망 준비 중 · 몇 초 뒤 연결할 수 있습니다.'), findsOneWidget);
+      api.networkState = 'connected';
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.text('○ AI 연결 대기 중'), findsOneWidget);
+      expect(find.text('1. 컴퓨터의 AI에게 “안드로이드에 연결해줘”라고 요청하세요.'), findsOneWidget);
+      expect(find.text('남은 시간 6분 40초 · 화면을 끄면 바로 종료됩니다.'), findsOneWidget);
+      // Permission details stay folded until asked for.
+      expect(find.text('전체 화면 제어 허용 · 동작이 즉시 실행됩니다.'), findsNothing);
+      await tapText(tester, '권한 자세히');
+      expect(find.text('전체 화면 제어 허용 · 동작이 즉시 실행됩니다.'), findsOneWidget);
+      connected = true;
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.text('● AI 연결됨 · AI가 화면을 보고 조작할 수 있습니다.'), findsOneWidget);
+      expect(find.text('○ AI 연결 대기 중'), findsNothing);
+    },
+  );
 
   testWidgets('autonomous mode without a private network starts locally', (
     tester,
