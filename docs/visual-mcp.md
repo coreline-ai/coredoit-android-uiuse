@@ -22,7 +22,7 @@ Android가 읽고 실행한다. 외부 AI가 화면에서 대상을 정하고, �
 2. android_screen 또는 [android_observe](text-mcp.md)로 텍스트·구조를 확인한다. 접근성 노드로 충분하면 좌표 요청을 하지 않는다. 노드가 없는 그림도 허용 앱의 창·루트와 보호 여부가 검증되어야 한다.
 3. visualProtocol=1이면 android_frame을 호출한다. region은 실제 화면 좌표의 좌·상·우·하이며 생략하면 캡처 가능한 앱 영역이다. 시스템 바 등 제외 영역과 겹치면 거부한다. 미리보기 동의가 있어야 JPEG가 반환된다. 기존 android_screenshot은 별도 관찰용이며 그 ID는 터치 권한이 아니다. 최신 브리지는 기존 screenshot의 동일 ID만 2초 간격으로 자동 조회한다.
 4. 외부 AI가 **반환 JPEG의 원본 픽셀**로 위치를 선택한다. 채팅창에 축소 표시된 크기나 기기 전체 해상도를 사용하지 않는다. 아래 숫자는 계약 예시이며 실제 위치로 사용하지 않는다.
-5. Android가 같은 앱·창·화면인지 대조하고 터치 위치와 경로를 기기에 표시한다. 승인 후 다시 대조하여 실행한다. 원본 snapshotId는 이미 소비됐다. frameId는 같은 MCP 세션의 한 요청에만 사용하며 60초가 지나면 새 관찰부터 시작한다.
+5. Android가 같은 앱·창·화면인지 대조하고 터치 위치와 경로를 기기에 표시한다. 승인 후 다시 대조하여 실행한다. 원본 snapshotId는 이미 소비됐다. frameId는 같은 MCP 세션에서만 쓰며 60초가 지나면 새 관찰부터 시작한다. 기본은 한 요청에만 쓴다. **자율 모드에서는** 첫 제스처가 보내진 뒤에도 같은 frameId로 최대 20번 더 제스처할 수 있다(응답 `frameUsesLeft`). 이어지는 제스처는 창·회전·화면 크기가 같고, 대상 주변 48px의 픽셀이 원본 이미지와 같으며, 그 영역에 걸친 접근성 노드의 위치·내용 지문이 원본과 같을 때만 보낸다. 노드 지문은 해시만 남기고 원문은 보관하지 않는다. 다른 곳의 글자 변화(예: 계산기 표시 칸)는 막지 않는다. 거부되면 같은 frameId는 무효이고 새 이미지를 받는다. 새 이미지를 받으면 이전 frameId도 무효가 된다(2026-12-21, 끄는 상수 `FRAME_REUSE`).
 6. sent는 전달 결과다. 새 snapshotId, treeChanged, 선택적인 changedText를 확인한다. 텍스트 확장 시 캡처 영역 안에서 바뀐 텍스트 최대 16건만 제공한다. 시각 변화만 있는 화면은 새 JPEG가 필요하다. 실패·단절·결과 불명 시 동일 요청을 재전송하지 않는다.
 
 ```json
@@ -32,7 +32,7 @@ Android가 읽고 실행한다. 외부 AI가 화면에서 대상을 정하고, �
 MCP content는 JSON 텍스트와 image/jpeg이다. JSON에 frameId, snapshotId, screenWidth/Height, imageWidth/Height, captureRect, rotationDegrees, coordinates=jpeg_pixels가 있다. 좌표는 좌상단 0부터 시작하는 정수다.
 
 ```json
-{"name":"android_tap","arguments":{"frameId":"<one-use>","x":420,"y":240,"count":1}}
+{"name":"android_tap","arguments":{"frameId":"<frame>","x":420,"y":240,"count":1}}
 ```
 
 | 도구 | frameId 외 입력 | 제약 |

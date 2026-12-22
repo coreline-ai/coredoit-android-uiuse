@@ -8,6 +8,19 @@ internal const val TILE = 32
 /** Pixels around a gesture path that must stay unchanged until dispatch. */
 internal const val GUARD = 48
 
+/** Further gestures one autonomous frame allows after the first; 0 restores single use. */
+internal const val FRAME_REUSE = 20
+
+/** Where one accessibility node is and a fingerprint of what it shows. No screen strings survive. */
+internal data class NodePrint(val box: Box, val print: Long)
+
+/** FNV-1a over UTF-8: a fingerprint, never kept together with the text it came from. */
+internal fun fingerprint(value: String): Long {
+    var hash = -0x340d631b7bdddcdbL
+    for (byte in value.toByteArray()) hash = (hash xor (byte.toLong() and 0xff)) * 0x100000001b3L
+    return hash
+}
+
 /** The screen box a gesture from (x,y) to (u,v) may touch, plus the guard margin. */
 internal fun guardBox(x: Int, y: Int, u: Int, v: Int) =
     Box(minOf(x,u)-GUARD, minOf(y,v)-GUARD, maxOf(x,u)+GUARD, maxOf(y,v)+GUARD)
@@ -17,8 +30,32 @@ internal data class FrameState(
     val window: Int, val geometry: Geometry, val tree: List<Byte>,
     val aroundTarget: List<Byte>, val full: List<Byte>, val context: List<Byte>,
     // Per-tile fingerprints of the capture area, row-major, [columns] tiles per row.
-    val tiles: List<Long> = emptyList(), val columns: Int = 0
+    val tiles: List<Long> = emptyList(), val columns: Int = 0,
+    // Per-node place and content fingerprints, for gestures that reuse this frame.
+    val nodes: List<NodePrint> = emptyList()
 ) {
+    /**
+     * A later gesture on the same frame (autonomous mode). The AI chose it from this image, so
+     * the pixels and the accessibility nodes around the new target must still be the ones it
+     * saw; text elsewhere (a calculator display) may change. Window, rotation and geometry are
+     * compared in full. Missing fingerprints block.
+     */
+    fun compareContinuation(current: FrameState, guard: Box) {
+        val failure = when {
+            window != current.window -> "frame_window_changed"
+            geometry.rotation != current.geometry.rotation -> "frame_rotated"
+            geometry != current.geometry -> "frame_geometry_changed"
+            nodes.isEmpty() || current.nodes.isEmpty() || near(nodes, guard) != near(current.nodes, guard) ->
+                "frame_tree_changed"
+            changedNear(current, guard) -> "frame_target_changed"
+            else -> return
+        }
+        throw Refused(failure)
+    }
+
+    private fun near(prints: List<NodePrint>, guard: Box) = prints.filter { it.box.overlaps(guard) }
+        .sortedWith(compareBy({ it.box.l }, { it.box.t }, { it.box.r }, { it.box.b }, { it.print }))
+
     /**
      * With a [guard], pixels are compared only in the tiles a gesture can reach: a blinking
      * caret or ticking clock elsewhere no longer blocks a tap. Window, rotation, geometry and

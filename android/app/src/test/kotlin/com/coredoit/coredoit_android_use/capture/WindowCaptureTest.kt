@@ -5,10 +5,12 @@ import org.junit.Test
 
 class WindowCaptureTest {
     @Test fun limitsBothOrientations() {
-        assertEquals(640 to 1280, WindowCapture.scaled(1000, 2000))
-        assertEquals(1280 to 640, WindowCapture.scaled(2000, 1000))
+        assertEquals(512 to 1024, WindowCapture.scaled(1000, 2000))
+        assertEquals(1024 to 512, WindowCapture.scaled(2000, 1000))
         assertEquals(300 to 200, WindowCapture.scaled(300, 200))
-        assertEquals(1 to 1280, WindowCapture.scaled(1, 3000))
+        assertEquals(1 to 1024, WindowCapture.scaled(1, 3000))
+        // K8 full screen below the status bar.
+        assertEquals(1024 to 617, WindowCapture.scaled(1920, 1158))
     }
 
     @Test fun cropsOnlyThinEdgeSystemBars() {

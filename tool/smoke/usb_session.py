@@ -33,7 +33,7 @@ VISUAL_NAMES = READ_NAMES | {"android_open_app"} | {t["name"] for t in VISUAL_TO
 WORKFLOW = ("com.google.android.apps.nbu.files", "com.google.android.calendar",
             "com.google.android.calculator", "com.google.android.deskclock")
 SWITCH = dict(next(t for t in TOOLS if t["name"] == "android_open_app"),
-              name="android_switch_app", description="Only switch to packages listed with canSwitch by the device. Read a fresh screen.")
+              name="android_switch_app", description="Only switch to packages listed with canSwitch by the device. Read a fresh screen. already_active: bring the current target back with android_open_app.")
 IMAGE = dict(next(t for t in TOOLS if t["name"] == "android_back"),
              name="android_screenshot", description="Optional JPEG. Use the latest snapshotId; on pending_approval poll with the same id after 2s. Read a new screen before acting.")
 

@@ -89,7 +89,7 @@
   },
   {
     "name": "android_collect_next",
-    "description": "Advance the collection within its limits. Use the latest cursor once. Never retry interrupted scrolling.",
+    "description": "Advance the collection within its limits. Use the latest cursor once. Never retry interrupted scrolling. After uncertain_overlap or context_changed, observe and collect again from there.",
     "inputSchema": {
       "properties": {
         "collectionId": {

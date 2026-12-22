@@ -22,7 +22,9 @@ internal interface VisualPort {
 }
 
 internal class VisualSession(private val local: LocalFeatures, private val owner: Any) : VisualPort {
-    private data class Mark(val engine: ControlEngine, val state: FrameState) {
+    // [uses] counts gestures after the first; [until] is the frame's original 60-second limit.
+    private data class Mark(val engine: ControlEngine, val state: FrameState, val uses: Int = 0,
+                            val until: Long = Long.MAX_VALUE) {
         val shape get() = state.geometry
         val tree get() = state.tree
     }
@@ -75,9 +77,16 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
             if (g.crop.contains(Box.parse(node.bounds))) node.copy(text="",description="") else node
         })
         outside.update(engine.stableDigest(structure).toByteArray())
+        // Paths are left out: a node added elsewhere shifts ids without changing what is at a target.
+        val prints = screen.nodes.mapNotNull { node ->
+            runCatching {
+                NodePrint(Box.parse(node.bounds), fingerprint(listOf(node.text, node.description, node.resource,
+                    node.actions.joinToString(","), node.clipped, node.obscured).joinToString("\u0000")))
+            }.getOrNull()
+        }
         return FrameState(screen.windowId,g,engine.stableDigest(screen),
             target.digest().toList(),hash.digest().toList(),outside.digest().toList(),
-            tiles.toList(),columns)
+            tiles.toList(),columns,prints)
     }
 
     @Suppress("DEPRECATION")
@@ -133,7 +142,7 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
             if (!valid()) { bytes.fill(0); stale() }
             val key = UUID.randomUUID().toString()
             val expires = SystemClock.elapsedRealtime()+60_000
-            tickets.issue(key,mark to { SystemClock.elapsedRealtime() < expires && lease() })
+            tickets.issue(key,mark.copy(until=expires) to { SystemClock.elapsedRealtime() < expires && lease() })
             val g = mark.shape
             buildJsonObject {
                 put("repeatPreviewUsed",repeated)
@@ -148,8 +157,16 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
 
     override fun act(engine: ControlEngine, key: String, action: String, args: JsonObject): JsonObject {
         val (mark,frameLease) = tickets.claim(key)
+        // A reused frame keeps its original limit; report it as expired, like a first use.
+        if (SystemClock.elapsedRealtime() >= mark.until) throw Refused("frame_expired")
         if (!frameLease() || mark.engine !== engine || local.actionOwner() != owner)
             throw Refused("frame_grant_changed")
+        // Name a rotation or resize before any region check, so the AI knows to observe again.
+        ControlService.instance?.let { service ->
+            val (width,height,rotation) = display(service)
+            if (rotation != mark.shape.rotation) throw Refused("frame_rotated")
+            if (width != mark.shape.width || height != mark.shape.height) throw Refused("frame_geometry_changed")
+        }
         val count = if ("count" in args) args.integer("count") else 1
         if (count !in 1..2 || count == 2 && action != "tap") throw Refused("invalid_arguments")
         val motion = action in listOf("drag","swipe_at","scroll_at")
@@ -168,9 +185,12 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
         val lease = engine.actionLease()
         val valid = { owner == local.actionOwner() && local.engine === engine && lease() && frameLease() }
         fun fresh() = engine.consumeForCapture(engine.screen().snapshotId)
+        // A frame reused in autonomous mode checks only what this gesture can reach against the image.
+        val continuing = mark.uses > 0
         val reviewed = checked(engine,fresh(),mark.shape.crop) { frame,current ->
             if (!valid() || current.engine !== mark.engine) stale()
-            mark.state.compare(current.state,afterReview=false,guard=guard)
+            if (continuing) mark.state.compareContinuation(current.state,guard)
+            else mark.state.compare(current.state,afterReview=false,guard=guard)
             val preview = frame.bitmap.copy(Bitmap.Config.ARGB_8888,true) ?: stale()
             try {
                 val canvas = Canvas(preview)
@@ -209,8 +229,12 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
             try { send(); false }
             catch (e: Refused) { true }
         } else false
+        // Autonomous mode keeps the frame for further gestures within its original 60 seconds.
+        val reusable = FRAME_REUSE > 0 && !partial && mark.uses < FRAME_REUSE && local.autonomous()
+        if (reusable) tickets.issue(key,mark.copy(uses=mark.uses+1) to frameLease)
         return buildJsonObject {
             put("outcome",if (partial) "second_tap_blocked" else "sent")
+            if (reusable) put("frameUsesLeft",FRAME_REUSE-mark.uses)
             put("delivered",if (partial) 1 else count)
             val next = runCatching {
                 engine.awaitRevision(last.screen.revision,600)

@@ -97,7 +97,9 @@ class LocalFeatures(
         permitted(targets.getValue(pkg))
 
     fun switchTo(pkg: String) {
-        if (!valid(Feature.SWITCH, pkg) || active == pkg) throw Refused("blocked_app")
+        if (!valid(Feature.SWITCH, pkg)) throw Refused("blocked_app")
+        // The current target may only be out of front (after back or home); bringing it back is open_app.
+        if (active == pkg) throw Refused("already_active")
         discardImage()
         val next = targets.getValue(pkg)
         val ok = { valid(Feature.SWITCH, pkg) }

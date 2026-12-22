@@ -392,6 +392,7 @@ void main() {
       if (call.method == 'start') {
         starts.add(call.arguments as Map);
         api.active = true;
+        api.control = (call.arguments as Map)['control'] == true;
         api.target = 'org.example.notes';
       }
       return null;
@@ -411,6 +412,10 @@ void main() {
     expect(starts.single['control'], isTrue);
     expect(starts.single['private'], isTrue);
     expect(starts.single['apps'], isEmpty);
+    // The active session says images go without a preview, never the opposite.
+    await tester.pumpAndSettle();
+    expect(find.text('자율 모드 · 화면 이미지와 위치 탭도 확인 없이 실행됩니다.'), findsOneWidget);
+    expect(find.text('이미지는 전송 전 확인합니다. 같은 영역 추가 허용은 최대 60초·2장입니다.'), findsNothing);
   });
 
   testWidgets('autonomous mode without a private network starts locally', (

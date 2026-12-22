@@ -157,9 +157,13 @@ object WindowCapture {
         }
     }
 
+    /** Longest side of an image sent to the AI, in JPEG pixels. */
+    internal const val MAX_IMAGE_SIDE = 1024
+
     internal fun scaled(width: Int, height: Int): Pair<Int, Int> {
         require(width > 0 && height > 0)
-        val factor = minOf(1.0, 1280.0 / maxOf(width, height))
+        // About 0.6 of the tokens a 1280px image costs; taps still land within a screen pixel or two.
+        val factor = minOf(1.0, MAX_IMAGE_SIDE.toDouble() / maxOf(width, height))
         return maxOf(1, (width * factor).toInt()) to maxOf(1, (height * factor).toInt())
     }
 

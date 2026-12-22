@@ -125,7 +125,7 @@
         ],
         "type": "object"
       },
-      "description": "Click once using the latest snapshot. pending_approval requires local confirmation. Do not retry."
+      "description": "Click once using the latest snapshot. pending_approval requires local confirmation. Do not retry. sent returns snapshotId+changedText."
     },
     {
       "name": "android_long_click",
@@ -144,7 +144,7 @@
         ],
         "type": "object"
       },
-      "description": "Long press a node with long_click using the latest snapshot. Full control only; browse mode returns read_only."
+      "description": "Long press a node with long_click using the latest snapshot. Full control only; browse mode returns read_only. sent returns snapshotId+changedText."
     },
     {
       "name": "android_swipe",
@@ -173,7 +173,7 @@
         ],
         "type": "object"
       },
-      "description": "Swipe once within a scrollable node, in the specified finger direction. Full control only; browse mode returns read_only."
+      "description": "Swipe once within a scrollable node, in the specified finger direction. Full control only; browse mode returns read_only. sent returns snapshotId+changedText."
     },
     {
       "name": "android_type",
@@ -196,7 +196,7 @@
         ],
         "type": "object"
       },
-      "description": "Enter text without submitting. pending_approval means check android_status.lastAction, never resend; read a new screen after sent. Only locally opted-in Keep test sessions paste into focused empty rows. sent and display are not persistence: close and reopen to verify saved edits. Do not retry."
+      "description": "Enter text without submitting. pending_approval means check android_status.lastAction, never resend; read a new screen after sent. Only locally opted-in Keep test sessions paste into focused empty rows. sent and display are not persistence: close and reopen to verify saved edits. Do not retry. sent returns snapshotId+changedText."
     },
     {
       "name": "android_scroll",
@@ -223,7 +223,7 @@
         ],
         "type": "object"
       },
-      "description": "Scroll a list once. pending_approval requires local confirmation."
+      "description": "Scroll a list once. pending_approval requires local confirmation. sent returns snapshotId+changedText."
     }
   ]
 }

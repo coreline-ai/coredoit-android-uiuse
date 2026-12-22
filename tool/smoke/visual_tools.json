@@ -19,7 +19,7 @@
   },
   {
     "name": "android_tap",
-    "description": "Request one device-reviewed tap in android_frame JPEG pixels. Single use; never retry. Observe again. Optional count 1 or 2.",
+    "description": "Tap in android_frame JPEG pixels; optional count 1 or 2. Never retry. Autonomous: reuse frameId while frameUsesLeft>0; new frame after a refusal.",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -45,7 +45,7 @@
   },
   {
     "name": "android_long_press",
-    "description": "Request one device-reviewed long_press in android_frame JPEG pixels. Single use; never retry. Observe again.",
+    "description": "long_press in android_frame JPEG pixels. Never retry. Autonomous: reuse frameId while frameUsesLeft>0; new frame after a refusal.",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -68,7 +68,7 @@
   },
   {
     "name": "android_drag",
-    "description": "Request one device-reviewed drag in android_frame JPEG pixels. Single use; never retry. Observe again.",
+    "description": "drag in android_frame JPEG pixels. Never retry. Autonomous: reuse frameId while frameUsesLeft>0; new frame after a refusal.",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -99,7 +99,7 @@
   },
   {
     "name": "android_swipe_at",
-    "description": "Request one device-reviewed swipe_at in android_frame JPEG pixels. Single use; never retry. Observe again.",
+    "description": "swipe_at in android_frame JPEG pixels. Never retry. Autonomous: reuse frameId while frameUsesLeft>0; new frame after a refusal.",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -139,7 +139,7 @@
   },
   {
     "name": "android_scroll_at",
-    "description": "Scroll by finger direction and distance in JPEG pixels. One approval. Never replay.",
+    "description": "Scroll by finger direction and distance in android_frame JPEG pixels. Never retry. Autonomous: reuse frameId while frameUsesLeft>0; new frame after a refusal.",
     "inputSchema": {
       "type": "object",
       "required": [

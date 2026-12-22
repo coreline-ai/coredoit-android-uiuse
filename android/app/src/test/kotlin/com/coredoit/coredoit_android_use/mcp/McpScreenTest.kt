@@ -10,6 +10,51 @@ import org.junit.Test
 class McpScreenTest {
     private val testPort = testPort()
     private val grants = SessionManager({ it == "com.coredoit.fixture" }) { 0L }
+    @Test fun sentActionsReturnTheSettledScreen() {
+        var display = "0"
+        var revision = 1L
+        val port = object : ScreenPort {
+            override fun read() = Screen("com.coredoit.fixture", 1, revision, listOf(
+                Node("a","7","",listOf("click"),"0 0 10 10",""),
+                Node("b",display,"",emptyList(),"0 10 10 20","")), false)
+            override fun perform(expected: Screen, command: Command, allowed: () -> Boolean): Outcome {
+                check(allowed())
+                display = if (display == "0") "7" else display + "7"
+                revision++
+                return Outcome("sent")
+            }
+            override fun awaitChange(revision: Long, timeoutMs: Long) = Unit
+        }
+        val client = LoopbackClient(testPort) { grants.token }
+        val server = LocalMcpServer(ControlEngine(port, { grants.active }, { grants.control }, "com.coredoit.fixture"),
+            com.coredoit.coredoit_android_use.session.ActivityLog())
+        grants.start("com.coredoit.fixture", true)
+        server.startOn(testPort, grants::authorize)
+        try {
+            client.rpc("initialize", """{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}""")
+            client.rpc("notifications/initialized", "{}", 202)
+            fun texts(reply: JsonObject) = reply.getValue("changedText").jsonArray.map { it.jsonPrimitive.content }
+            val screen = client.call("screen")
+            val first = client.call("click", """{"snapshotId":${screen["snapshotId"]},"nodeId":"a"}""")
+            assertEquals(JsonPrimitive("sent"), first["outcome"])
+            assertEquals(JsonPrimitive(true), first["treeChanged"])
+            assertEquals(listOf("7"), texts(first))
+            assertEquals(JsonPrimitive(false), first["moreChanges"])
+            // The returned snapshot drives the next action without another screen read.
+            val second = client.call("click", """{"snapshotId":${first["snapshotId"]},"nodeId":"a"}""")
+            assertEquals(JsonPrimitive("sent"), second["outcome"])
+            assertEquals(listOf("77"), texts(second))
+            // A refused action carries no observation and nothing is sent.
+            val stale = client.call("click", """{"snapshotId":${first["snapshotId"]},"nodeId":"a"}""")
+            assertEquals(JsonPrimitive("stale_snapshot"), stale["errorCode"])
+            assertFalse("snapshotId" in stale)
+            assertEquals("77", display)
+        } finally {
+            grants.stop()
+            server.stop()
+        }
+    }
+
     @Test fun loopbackToolContract() {
         val seen = mutableListOf<Command>()
         val port = object : ScreenPort {

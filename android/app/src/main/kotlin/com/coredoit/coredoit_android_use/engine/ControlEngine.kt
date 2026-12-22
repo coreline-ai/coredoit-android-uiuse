@@ -325,15 +325,49 @@ class ControlEngine(
         checkRead()
     }
 
-    fun execute(command: Command): Outcome = executeWhile(command) { true }
+    fun execute(command: Command): Outcome = executeWhile(command, { true })
 
-    internal fun executeWhile(command: Command, active: () -> Boolean): Outcome = try {
+    /** What a sent action left on screen: a published snapshot and the text that changed. */
+    internal data class Settled(val snapshot: Snapshot, val treeChanged: Boolean, val windowChanged: Boolean,
+                                val changedText: List<String>, val moreChanges: Boolean)
+
+    /**
+     * Observation only, after an action was sent: wait until two reads agree (at most [maxMs]),
+     * publish that screen and compare it with [prior], the screen the action was checked on.
+     * Never resends and never turns a sent action into a failure: any problem returns null.
+     */
+    internal fun observeAfter(prior: Screen, maxMs: Long = 800L): Settled? = try {
+        val end = System.nanoTime() + maxMs * 1_000_000L
+        var last = screen()
+        while (System.nanoTime() < end) {
+            awaitRevision(last.screen.revision, minOf(150L, (end - System.nanoTime()) / 1_000_000L).coerceAtLeast(1L))
+            val next = screen()
+            val same = next.screen.windowId == last.screen.windowId && next.screen.nodes == last.screen.nodes
+            last = next
+            if (same) break
+        }
+        val now = last.screen
+        val windowChanged = now.windowId != prior.windowId
+        val before = prior.nodes.associateBy { it.id }
+        val changed = if (now.truncated) emptyList() else now.nodes.filter { node ->
+            node.text.isNotBlank() && !node.obscured && !node.clipped &&
+                (windowChanged || before[node.id]?.text != node.text)
+        }.map { it.text }
+        Settled(last, stableDigest(now) != stableDigest(prior), windowChanged, changed.take(16), changed.size > 16)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        null
+    } catch (_: Exception) { null }
+
+    /** [before] receives the screen the command was checked against, for this call only. */
+    internal fun executeWhile(command: Command, active: () -> Boolean, before: ((Screen) -> Unit)? = null): Outcome = try {
         exclusive {
             checkRead()
             val proposal = !canControl()
             if (proposal && !(scrollOnly && command.action == "scroll") && (consent?.enabled() != true || command.action !in setOf("click", "type", "scroll")))
                 throw Refused("read_only")
             val expected = consume(command.snapshotId, command.nodeId)
+            before?.invoke(expected)
             val node = expected.nodes.singleOrNull { it.id == command.nodeId }
                 ?: throw Refused("invalid_node")
             val valid = when (command.action) {

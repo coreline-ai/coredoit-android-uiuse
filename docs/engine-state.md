@@ -1,10 +1,16 @@
 # 작업 재개 지점
 
-[변경 판단 기준](../AGENTS.md) · 기준 main `2bc0077` + 미커밋 변경(자율 모드·창 디자인·F6–F10) · 앱 버전 0.2.1+4 · 갱신 2026-12-21 16:30
+[변경 판단 기준](../AGENTS.md) · 기준 main `556f33c`(푸시됨) + 미커밋 변경(토큰 절감, [계획 193527](../dev-plan/implement_20261221_193527.md)) · 앱 버전 0.2.1+4 · 갱신 2026-12-21 20:00
 
 **목표:** 외부 AI 서비스에 MCP로 연결만 하면, AI가 MCP 도구로 Android를 컴퓨터 유즈처럼 스스로 사용한다. Android는 허용된 앱을 관찰하고, 권한과 최신 화면을 검사한 뒤 요청받은 동작을 실행한다. 다음 동작과 업무 완료는 외부 AI가 판단한다. 이전 인계 기록 원문은 [보관본](engine-history.md)에 있다.
 
-## 현재 요청 · 실제 MCP 도구의 실기기 동작 확인 우선
+## 현재 요청 · 사용자 부재 중 토큰 절감 구현, 복귀 시 실기기 확인 1회
+
+- 2026-12-21 19:35 사용자가 자리를 비우며 "권장 개발 항목을 만들고 수정하고, 없이 테스트 가능하게 준비"를 요청했다. 새 계획 [193527](../dev-plan/implement_20261221_193527.md): ① 노드 동작(`click` 등) `sent` 응답에 동작 뒤 새 `snapshotId`·`treeChanged`·`changedText` ② 자율 모드에서 같은 이미지(`frameId`)로 최대 20번 더 제스처(대상 주변 픽셀과 그 영역 노드 지문이 원본과 같을 때만, 끄는 상수 `FRAME_REUSE`) — **검사 방식을 바꾸는 설계 변경이라 사용자 확인 필요** ③ 이미지 긴 변 1280→1024 ④ 도구 설명 갱신(연속 탭, 변경 요약, F11 이어 가기) ⑤ README 자율 모드 안내. 단위 156건(새 4)·BatchBridgeTest 3·Python·Flutter·범위 검사 통과. fix11(`ec100c53…`) K8 설치. 커밋하지 않음.
+- **12/22 07:55 fix11 실기기 확인 완료** — 사용자 지시("직접 기기 컨트롤해서 진행")로 시험 도구가 ADB로 세션을 시작하고 제 브리지의 연결 요청을 승인했다(사람 승인 아님). 같은 과제에서 턴 −31%, 비용 −41%(0.76달러), 이미지 20→5장. 같은 이미지 연속 탭의 긍정·부정·재사용 거부를 실기기에서 확인. 실패 주입 I1–I5·I7 실행 0건. 발견 F12(현재 대상 앱 `switch_app`이 `blocked_app` → `already_active`)·F13(회전 뒤 `unsafe_region` → `frame_rotated`)을 고쳐 fix12·fix13 실기기에서 확인. 노드 동작 변경 요약(`changedText`)도 실기기 확인. 실패 주입 R1 회전·R2 승인 거절 통과. 현재 K8에는 fix14(`b8df230e…`, 자율 모드 활성 화면 문구 F14 수정 포함). 이어서 실행 전용 표면(목록·실행·전면 확인, 화면 도구 없음)과 자율 모드 클립보드 덮어쓰기 확인 창(거절 시 `approval_denied`)도 실기기 확인.
+- (이전 안내) **돌아오면 할 일(사용자):** K8 Coredoit에서 시계 → 자율 모드 + 텍스트 읽기 확장 + 전환 앱 계산기 → **자율 모드로 시작 (사설망)** → 번호가 같으면 30초 안에 **승인하고 앱 열기** → 끝날 때까지(약 8분) 손대지 않기. 감시 스크립트(최대 10시간 대기)가 외부 AI 과제 5개(기준선과 같은 목표 문장)와 실패 주입(I7 같은 이미지 연속 탭 긍정·부정 포함)을 자동 실행하고 기준선(78턴·1.28달러·이미지 20장)과 비교한다. 결과 기록: scratchpad `phase2-bundle2.log`. 감시가 끝났으면 새로 띄워야 한다.
+
+## 이전 요청 · 실제 MCP 도구의 실기기 동작 확인 우선
 
 - 2026-12-21 사용자 목표 재확인: 연결은 MCP로 정해진 전제이고, **각 MCP 도구가 실기기를 실제로 관찰·조작하는지 확인하는 것이 최우선**이다. [현재 계획](../dev-plan/implement_20261221_113650.md)은 도구 실동작 검증 → 자율 컴퓨터 유즈 루프 → 외부 AI 서비스 직접 연결 → 호환성·배포 순서다. 이전 계획 [111444](../dev-plan/implement_20261221_111444.md)는 대체했다.
 - 같은 날 문서 정리: 인계, 연결별 지원 범위, 실증 기록의 기준 문서를 정했다. 코드, 빌드, 기기 상태는 바꾸지 않았다.
@@ -25,7 +31,8 @@
 | A · K8 Android 14 (Claude Code 사설망, 12/21, fix1 빌드) | 기본 13개 전부(`status`·`list_apps`·`screen`·`find`·`wait`·`open_app`·`click`·`long_click`(전달만)·`type`·`scroll`·`swipe`·`back`·`home`), `end_batch`, `launcher`, `switch_app`, `screenshot`, `frame`, `tap`, `observe`(plain·ui·delta), `text_read`, `text_copy`(mcp) |
 | A · K8 자율 모드 (12/21, fix3·fix4·fix7) | 승인 창 0회(ADB 창 포커스 기록 대조)로 노드 클릭·`screenshot`·`switch_app`·`frame`→`tap`. 계산기 전체 화면 JPEG만 보고 좌표 탭 10/10. `collect_text`·`collect_next`(위→아래 목록 전체 `end`, 아래→위는 `uncertain_overlap` 보고)·`collect_stop` |
 | A · K8 실제 외부 AI 클라이언트 (12/21, fix8) | 새 Claude Code(MCP 도구만)가 스스로 호출: `connect`·`list_apps`·`switch_app`·`open_app`·`screen`·`observe`·`frame`·`tap`·`long_press`·`back`·`text_copy`(mcp)·`text_select`·`click`·`scroll_at`·`swipe_at`·`drag`·`scroll`·`collect_text`·`collect_next`. 실패 주입: `blocked_app`·`stale_snapshot`·`frame_tree_changed`·`wrong_target`·`frame_expired`에서 실행 0건 |
-| K8 미확인 | `text_copy`(clipboard), 실행 전용 표면, `long_click`의 눈에 보이는 결과, 회전·키보드·연결 단절·승인 거절·잠금 시 동작 |
+| A · K8 시험 도구 조작 (12/22, fix11–fix14) | 실행 전용 표면 전체(`status`·`list_apps`·`current_app`·`open_app`·`end_batch`), `text_copy`(clipboard) 확인 창·거절, 회전 뒤 `frame_rotated`, 승인 거절, 같은 이미지 연속 탭 긍정·부정, 노드 동작 `changedText`, `already_active` |
+| K8 미확인 | `long_click`의 눈에 보이는 결과, 키보드 출현(안전한 입력 칸 없음)·연결 단절·잠금 시 동작 |
 | B · 실험판 실기기 기록만 | `android_list_apps`, `android_open_app`, `android_type`, `android_back`, `android_switch_app`, 전체 제어의 즉시 클릭·입력 |
 | C · 자동·계측·합성 테스트만 | `android_find`, `android_wait`, `android_home`, `android_long_click`, `android_scroll`, `android_swipe`, `android_screenshot`(12/19 실기기 시도 미수신), 텍스트 확장 7개, `android_long_press`, `android_drag`, `android_swipe_at`, `android_scroll_at`, `android_launcher`, `android_end_batch`, 실행 전용 도구 |
 
@@ -40,8 +47,8 @@ K8(Android 14)에서는 A 등급 도구도 다시 확인한다. 도구별 확인
 
 | 항목 | 현재 상태 | 다음 |
 |---|---|---|
-| 코드 | 20개 파일 미커밋(main `2bc0077` 위). 작업 패치는 scratchpad `backup/`에도 둠 | 커밋은 사용자 요청이 있을 때만 |
-| 기기 | K8 IM-H842 · API 34. ADB 5041, `.codex/k8-serial` 일치. **fix8 설치**(`build/distributions/v0.2.1-b4-k8-fix8/`, 설치본 해시 일치). 기기 설정 "충전 중 화면 켜짐 유지"가 켜져 있음(USB 연결 중 화면이 꺼지지 않음, 사용자 설정), 접근성 연결 유지, 화면 꺼짐 30초(원래 값) | 시험 중에만 사용자 허락으로 10분, 끝나면 30초로 되돌림 |
+| 코드 | main `556f33c` 푸시됨. 그 위에 토큰 절감 변경 미커밋(작업 패치는 scratchpad `backup/`에도 둠) | 실기기 확인 뒤 사용자 요청 시 커밋 |
+| 기기 | K8 IM-H842 · API 34. ADB 5041, `.codex/k8-serial` 일치. **fix14 설치**(`build/distributions/v0.2.1-b4-k8-fix14/`, 설치본 해시 일치). 기기 설정 "충전 중 화면 켜짐 유지"가 켜져 있음(USB 연결 중 화면이 꺼지지 않음, 사용자 설정), 접근성 연결 유지, 화면 꺼짐 30초(원래 값) | 시험 중에만 사용자 허락으로 10분, 끝나면 30초로 되돌림 |
 | 사설망 | Mac Tailscale 1.106.7 Running. 브리지는 `tool/smoke/codex_private.py`, 요청은 Claude Code가 한 건씩 보냄 | 세션마다 새 브리지. 연결 전 Coredoit 앱을 앞으로 |
 | 기기 세션 시작 | F9 fix7 확인 완료(18:46) | **브리지와 감시를 먼저 켜고** 사용자가 시계를 고른 뒤 자율 모드 + 텍스트 읽기 확장 + 앱 전환을 켜고 **"이 설정으로 사설망 시작"**(“자율 모드로 시작”은 사설망을 쓰지 않음). 승인 창은 30초. 연결 뒤 앞 화면이 Coredoit이면 `open_app` |
 | Phase 2 남은 과제 | 연결 마찰·실제 외부 AI 묶음 세션 완료(fix8) | 토큰 절감(측정: 호출 77회 중 이미지 20장·화면 조회 평균 4,600자, 턴마다 도구 목록 약 3,400토큰), F11(역방향 페이지 겹침 한 값), 실패 주입 남은 항목(회전·키보드·연결 단절·승인 거절·잠금), 실행 전용 표면, README의 자율 모드 안내 |
@@ -84,7 +91,7 @@ K8(Android 14)에서는 A 등급 도구도 다시 확인한다. 도구별 확인
 | 알고 싶은 것 | 기준 문서 |
 |---|---|
 | 판단 기준과 금지 범위 | [AGENTS.md](../AGENTS.md) |
-| 현재 계획과 완료 조건 | [implement_20261221_113650.md](../dev-plan/implement_20261221_113650.md) |
+| 현재 계획과 완료 조건 | [implement_20261221_193527.md](../dev-plan/implement_20261221_193527.md)(토큰 절감) · [implement_20261221_113650.md](../dev-plan/implement_20261221_113650.md)(Phase 1–4 전체) |
 | 사용자 안내와 호출 순서 | [README](../README.md) |
 | 연결·권한별 지원 범위, 도구 표면, 빌드 | [engine-release.md](engine-release.md) |
 | 텍스트 읽기·수집 계약 | [text-mcp.md](text-mcp.md) |

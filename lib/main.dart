@@ -984,7 +984,8 @@ class _DashboardState extends State<_Dashboard> {
           if (_state!.control && _features.contains('IMAGE'))
             const Text('자율 모드 · 화면 이미지와 위치 탭도 확인 없이 실행됩니다.'),
           if (_features.contains('TEXT')) const Text('텍스트 읽기 확장 사용 중'),
-          if (_features.contains('IMAGE'))
+          // Autonomous sessions send images without a preview; only other image sessions confirm.
+          if (_features.contains('IMAGE') && !_state!.control)
             const Text('이미지는 전송 전 확인합니다. 같은 영역 추가 허용은 최대 60초·2장입니다.'),
           if (_features.contains('IMAGE') && _features.contains('BROWSE'))
             const Text(

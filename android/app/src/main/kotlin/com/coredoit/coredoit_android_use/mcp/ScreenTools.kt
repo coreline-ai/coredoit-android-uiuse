@@ -45,13 +45,22 @@ private fun JsonObject.timeout(): Long {
 private fun result(json: JsonObject, error: Boolean = false) =
     CallToolResult(content = listOf(TextContent(json.toString())), isError = error)
 
-private fun Outcome.response() = result(buildJsonObject {
+private fun Outcome.response(settled: ControlEngine.Settled? = null) = result(buildJsonObject {
     put("outcome", outcome)
     errorCode?.let { put("errorCode", it) }
     inputMethod?.let { put("inputMethod", it) }
     display?.let {
         put("display", it)
         put("persistence", "unverified")
+    }
+    // Observation after a sent action, so the next step needs no extra screen read.
+    if (settled != null) {
+        put("snapshotId", settled.snapshot.snapshotId)
+        put("treeChanged", settled.treeChanged)
+        if (settled.windowChanged) put("windowChanged", true)
+        putJsonArray("changedText") { settled.changedText.forEach { add(it) } }
+        put("moreChanges", settled.moreChanges)
+        put("completion", "unverified")
     }
 }, error = outcome !in setOf("sent", "pending_approval"))
 
@@ -196,7 +205,7 @@ internal fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog 
                 "scroll_at" -> listOf("direction","distance")
                 else -> optional
             }
-            register(name,"Request a device-reviewed gesture in JPEG pixels. Tap count 1 or 2. Direction is finger motion. Never retry. Reobserve to verify.",
+            register(name,"Gesture in android_frame JPEG pixels. Tap count 1 or 2. Direction is finger motion. Never retry. Autonomous: reuse frameId while frameUsesLeft>0; new frame after a refusal.",
                 fields,action=true,optional=optional) { args ->
                 try {
                     result(visual.act(this,args.string("frameId"),name,args))
@@ -273,7 +282,7 @@ internal fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog 
             ensure(this)
             result(collector.start(this, it)).also { ensure(this) }
         }
-        register("collect_next", "Use the latest cursor once. Prepend backward batches. Check gaps; never replay a failed scroll.",
+        register("collect_next", "Use the latest cursor once. Prepend backward batches. Check gaps; never replay a failed scroll. After uncertain_overlap or context_changed, observe and collect again from there.",
             listOf("collectionId","cursor")) { args ->
             ensure(this)
             result(collector.next(this, args) { owner == textOwner() && (local == null || local.engine === this) })
@@ -325,7 +334,7 @@ internal fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog 
             }
         }
     if (local?.has(Feature.SWITCH) == true)
-        register("switch_app", "Switch to another device-approved package. Read a new snapshot.", listOf("package"), true) {
+        register("switch_app", "Switch to another device-approved package. Read a new snapshot. already_active: bring the current target back with android_open_app.", listOf("package"), true) {
             if (actionStatus() in setOf("pending_approval", "approved")) throw Refused("busy")
             local.switchTo(it.string("package"))
             Outcome("sent").response()
@@ -408,12 +417,15 @@ internal fun Server.registerScreenTools(engine: ControlEngine, log: ActivityLog 
             val value = field?.let { args.string(it) }.orEmpty()
             if (name == "swipe" && value !in SWIPE_DIRECTIONS) invalid()
             if (name == "scroll" && value != "forward" && value != "backward") invalid()
-            this.execute(Command(name, snapshotId, nodeId, value)).response()
+            var before: com.coredoit.coredoit_android_use.engine.contract.Screen? = null
+            val outcome = this.executeWhile(Command(name, snapshotId, nodeId, value), { true }) { before = it }
+            val settled = if (outcome.outcome == "sent") before?.let { observeAfter(it) } else null
+            outcome.response(settled)
         }
     }
-    mutation("click", "Click once using the latest snapshot. pending_approval requires local confirmation. Do not retry.")
-    mutation("long_click", "Long press a node with long_click using the latest snapshot. Full control only; browse mode returns read_only.")
-    mutation("swipe", "Swipe once within a scrollable node, in the specified finger direction. Full control only; browse mode returns read_only.", "direction")
-    mutation("type", "Enter text without submitting. pending_approval means check android_status.lastAction, never resend; read a new screen after sent. sent and display are not persistence: close and reopen to verify saved edits. Do not retry.", "text")
-    mutation("scroll", "Scroll a list once. pending_approval requires local confirmation.", "direction")
+    mutation("click", "Click once using the latest snapshot. pending_approval requires local confirmation. Do not retry. sent returns snapshotId+changedText.")
+    mutation("long_click", "Long press a node with long_click using the latest snapshot. Full control only; browse mode returns read_only. sent returns snapshotId+changedText.")
+    mutation("swipe", "Swipe once within a scrollable node, in the specified finger direction. Full control only; browse mode returns read_only. sent returns snapshotId+changedText.", "direction")
+    mutation("type", "Enter text without submitting. pending_approval means check android_status.lastAction, never resend; read a new screen after sent. sent and display are not persistence: close and reopen to verify saved edits. Do not retry. sent returns snapshotId+changedText.", "text")
+    mutation("scroll", "Scroll a list once. pending_approval requires local confirmation. sent returns snapshotId+changedText.", "direction")
 }
