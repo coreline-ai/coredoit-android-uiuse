@@ -39,8 +39,9 @@ class ImageWireTest {
         }
         val engine = ControlEngine(screen, { live }, { false }, pkg)
         var pending: String? = null
-        var actions = 0
-        val server = LocalMcpServer(engine, visuals = { object : VisualPort {
+        val gestures = mutableListOf<String>()
+        var touch = false
+        val server = LocalMcpServer(engine, visuals = { if (!touch) null else object : VisualPort {
             private val ticket = Once<Geometry> { 0L }
             override fun capture(engine: ControlEngine, id: String, crop: Box?): Pair<JsonObject,ByteArray> {
                 val area = Box(0,0,640,480)
@@ -49,11 +50,13 @@ class ImageWireTest {
                 ticket.issue("synthetic",Geometry(640,480,0,area,area,640,480))
                 return buildJsonObject { put("frameId","synthetic") } to jpeg.copyOf()
             }
-            override fun act(engine: ControlEngine, key: String, action: String, args: JsonObject): JsonObject {
-                val point = ticket.claim(key).stroke(args,false)
+            override fun act(engine: ControlEngine, key: String, action: String, args: JsonObject,
+                after: (ControlEngine.Settled) -> Unit): JsonObject {
+                val point = ticket.claim(key).stroke(args,action in setOf("drag","swipe"))
                 assertEquals(320,point.x1)
                 assertEquals(240,point.y1)
-                actions++
+                gestures += action
+                ticket.issue(key,Geometry(640,480,0,Box(0,0,640,480),Box(0,0,640,480),640,480))
                 return buildJsonObject { put("outcome","sent") }
             }
         } }, image = { id ->
@@ -90,6 +93,12 @@ class ImageWireTest {
             assertEquals(id, fresh["previousScreenId"])
             assertEquals(JsonPrimitive(false), fresh["treeChanged"])
             assertEquals(JsonPrimitive("stale_snapshot"), client.call("screenshot",args)["errorCode"])
+            assertFalse(client.rpc("tools/list","{}").toString().contains("android_frame"))
+            // A session that may also touch has the frame tool, and no second picture tool next to it.
+            touch = true
+            client.sessionId = null
+            client.rpc("initialize", """{"protocolVersion":"2025-11-25","clientInfo":{"name":"wire","version":"1"},"capabilities":{}}""")
+            client.rpc("notifications/initialized","{}",202)
             val schema = generateSequence(java.io.File(System.getProperty("user.dir"))) { it.parentFile }
                 .map { it.resolve("tool/smoke/visual_tools.json") }.first { it.isFile }
             val listed = client.rpc("tools/list","{}").getValue("tools").jsonArray.associate {
@@ -97,17 +106,27 @@ class ImageWireTest {
             }
             for (tool in Json.parseToJsonElement(schema.readText()).jsonArray) {
                 val name = tool.jsonObject.getValue("name").jsonPrimitive.content
-                if (name == "android_launcher") assertFalse(name in listed)
-                else assertEquals(name,tool.jsonObject["inputSchema"],listed[name])
+                assertEquals(name,tool.jsonObject["inputSchema"],listed[name])
             }
-            val newId = fresh.getValue("snapshotId")
+            assertFalse("android_screenshot" in listed)
+            val newId = client.call("screen").getValue("snapshotId")
             val output = client.rpc("tools/call",
                 """{"name":"android_frame","arguments":{"snapshotId":$newId}}""").getValue("content").jsonArray
             assertEquals(JsonPrimitive("image"),output[1].jsonObject["type"])
-            val gesture = """{"frameId":"synthetic","x":320,"y":240}"""
-            assertEquals(JsonPrimitive("sent"),client.call("tap",gesture)["outcome"])
-            assertEquals(JsonPrimitive("stale_frame"),client.call("tap",gesture)["errorCode"])
-            assertEquals(1,actions)
+            fun gesture(kind: String, more: String = "") =
+                client.call("gesture","""{"frameId":"synthetic","kind":"$kind","x":320,"y":240$more}""")
+            // What does not belong to the kind is refused before the frame is used.
+            for ((kind, more) in listOf("tap" to ""","endX":1,"endY":1""", "double_tap" to ""","distance":9""",
+                "drag" to "", "swipe" to ""","endX":330""", "scroll" to ""","direction":"up"""", "pinch" to ""))
+                assertEquals(kind,JsonPrimitive("invalid_arguments"),gesture(kind,more)["errorCode"])
+            assertEquals(emptyList<String>(),gestures)
+            for ((kind, more) in listOf("tap" to "", "double_tap" to "", "long_press" to "",
+                "drag" to ""","endX":330,"endY":200""", "swipe" to ""","endX":330,"endY":200""",
+                "scroll" to ""","direction":"up","distance":50"""))
+                assertEquals(kind,JsonPrimitive("sent"),gesture(kind,more)["outcome"])
+            assertEquals(listOf("tap","double_tap","long_press","drag","swipe","scroll"),gestures)
+            assertEquals(JsonPrimitive("stale_frame"),client.call("gesture",
+                """{"frameId":"other","kind":"tap","x":320,"y":240}""")["errorCode"])
             live = false
             client.rpc("tools/call", query, 401)
         } finally { server.stop() }

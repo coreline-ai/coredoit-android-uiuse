@@ -37,7 +37,7 @@ class BatchTest(unittest.TestCase):
         self.client.request.side_effect = sequence + sequence
         for _ in range(2):
             self.assertEqual(self.call("connect"), status)
-            for name in ("screen", "click", "tap", "type", "switch_app", "frame"):
+            for name in ("screen", "click", "gesture", "type", "switch_app", "frame"):
                 self.assertTrue(self.call(name)["isError"])
             self.assertEqual(self.call("end_batch"), self.end)
         self.assertEqual(self.client.request.call_count, 10)
@@ -92,9 +92,24 @@ class BatchTest(unittest.TestCase):
     def test_exception_in_runner_still_closes_batch(self):
         self.client.request.side_effect = self.init + [self.status, self.end]
         self.call("connect")
-        with patch("sys.stdin", ["{"]), self.assertRaises(ValueError):
+        def broken():
+            raise ValueError("input failed")
+            yield
+        with patch("sys.stdin", broken()), self.assertRaises(ValueError):
             serve_offline(self.session)
         self.assertEqual(self.client.request.call_args.args[1]["name"], END["name"])
+
+    def test_a_held_session_or_an_app_behind_is_still_the_approved_connection(self):
+        now = json.loads(self.status["content"][0]["text"])
+        held = reply(**now, paused=True, appInFront=False)
+        refused = dict(reply(errorCode="paused", next="android_screen"), isError=True)
+        self.client.request.side_effect = self.init + [held, refused, held, reply(), self.end]
+        self.assertEqual(self.call("connect"), held)
+        self.assertEqual(self.call("screen"), refused)
+        self.assertEqual(self.call("status"), held)
+        self.assertEqual(self.call("screen"), reply())
+        self.assertEqual(self.call("end_batch"), self.end)
+        self.pair.assert_called_once()
 
     def test_no_retry_after_lost_end_reply(self):
         self.client.request.side_effect = self.init + [self.status, TimeoutError()]

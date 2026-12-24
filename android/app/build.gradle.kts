@@ -18,7 +18,7 @@ val probeLibs = layout.buildDirectory.dir("generated/coredoitNetworkProbe/jniLib
 
 if (networkProbeEnabled) {
     val binary = networkSource.file("build/coredoit-tsnet-android-arm64").asFile
-    val expected = "c5920e3de02f38370f3a3d14771d5916667af755bed140e4fef1ed78f11c430d"
+    val expected = "1f663b411236682050b05962635c0655ad181f85487d4d5052f6a7ffa0ad09e3"
     val stage = tasks.register<Sync>("stageCoredoitNetworkProbe") {
         inputs.property("expectedDigest", expected)
         inputs.file(binary)
@@ -146,7 +146,8 @@ dependencies {
 tasks.withType<Test>().configureEach {
     inputs.property("batchWire", System.getenv("COREDOIT_BATCH_WIRE") == "1")
     inputs.files(rootProject.fileTree("../tool/smoke") {
-        include("batch_wire.py", "*.json", "usb_session.py", "mcp_smoke.py")
+        include("batch_wire.py", "trust_wire.py", "private_pair.py", "*.json", "usb_session.py", "mcp_smoke.py")
     })
+    inputs.files(rootProject.fileTree("../network") { include("**/*.go", "**/tools.json"); exclude("build/**") })
     systemProperty("sun.net.http.allowRestrictedHeaders", "true")
 }

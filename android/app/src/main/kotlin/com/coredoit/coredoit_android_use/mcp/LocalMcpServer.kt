@@ -4,6 +4,8 @@ import com.coredoit.coredoit_android_use.integration.LocalFeatures
 import com.coredoit.coredoit_android_use.session.ActivityLog
 import com.coredoit.coredoit_android_use.engine.ControlEngine
 import com.coredoit.coredoit_android_use.session.BridgeProof
+import com.coredoit.coredoit_android_use.session.PairRequest
+import com.coredoit.coredoit_android_use.session.TrustGate
 import io.ktor.server.response.respondBytes
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -12,10 +14,14 @@ import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.response.respond
+import io.ktor.server.request.ApplicationReceivePipeline
 import io.ktor.server.request.httpMethod
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.util.AttributeKey
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.toByteArray
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
 import io.modelcontextprotocol.kotlin.sdk.server.mcpStreamableHttp
@@ -48,10 +54,18 @@ internal class LocalMcpServer(
     private val sessionFeatures: (() -> LocalFeatures)? = null,
     private val launchSession: (() -> LaunchSession)? = null,
     private val sessionEngine: (() -> ControlEngine)? = null,
+    // Without these, a remembered computer is treated like any other and needs a number.
+    private val trust: TrustGate? = null,
+    private val join: ((String, PairRequest.Join) -> String?)? = null,
+    /** Decides about a request of the computer that proved this key. Without it no such request is let in. */
+    private val link: ((String, String?) -> Boolean)? = null,
+    /** Who an MCP session belongs to. When it changes, every tool of the older session refuses. */
+    private val peer: () -> Any? = { null },
 ) {
     init { require(listOfNotNull(engine, sessionEngine, launchSession).size == 1) }
     @Volatile private var shutdown: (() -> Unit)? = null
     val running: Boolean get() = shutdown != null
+    private val calls = RunningCalls()
 
     fun start(authorize: (String?) -> Boolean) = startOn(8787, authorize)
 
@@ -59,17 +73,27 @@ internal class LocalMcpServer(
     internal fun startOn(port: Int, authorize: (String?) -> Boolean) {
         require(port in 1..65535)
         check(!running) { "Stop the previous session first" }
-        val engine = embeddedServer(CIO, host = "127.0.0.1", port = port) {
+        // When another app holds the port, start() below fails, and the server's own coroutine fails once more on a
+        // thread of its own. Left alone that would end this whole app.
+        val taken = kotlinx.coroutines.CoroutineExceptionHandler { _, failure ->
+            if (failure !is java.net.BindException) Thread.currentThread().let { it.uncaughtExceptionHandler?.uncaughtException(it, failure) }
+        }
+        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+        val engine = kotlinx.coroutines.GlobalScope.embeddedServer(CIO, host = "127.0.0.1", port = port, parentCoroutineContext = taken) {
             intercept(ApplicationCallPipeline.Setup) {
                 val request = call.request
                 if (request.local.uri == "/internal/pair") {
                     val headers = request.headers
                     val value = headers.getAll("X-Coredoit-Proof")?.singleOrNull()
-                    val number = if (request.httpMethod.value == "POST" && value != null &&
+                    val relayed = if (request.httpMethod.value == "POST" && value != null &&
                         headers[HttpHeaders.Origin] == null && headers[HttpHeaders.Authorization] == null &&
                         headers.getAll(HttpHeaders.Host) == listOf("127.0.0.1:$port"))
-                        proof?.pairing(value) else null
-                    val grant = number?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { pair(it) } }
+                        proof?.request(value) else null
+                    val began = System.nanoTime()
+                    val grant = relayed?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { reply(it) } }
+                    // Every refused answer takes the same time, so it cannot tell which registrations exist.
+                    if (grant == null && relayed is PairRequest.Answer)
+                        kotlinx.coroutines.delay(REFUSAL_MS - (System.nanoTime() - began) / 1_000_000)
                     call.response.headers.append(HttpHeaders.CacheControl, "no-store")
                     if (grant == null) call.respond(HttpStatusCode.Forbidden)
                     else call.respondBytes(grant.toByteArray(Charsets.US_ASCII))
@@ -101,9 +125,19 @@ internal class LocalMcpServer(
                 val header = call.request.headers.getAll(HttpHeaders.Authorization)?.singleOrNull()
                 val fresh = call.request.httpMethod.value == "POST" && request.local.uri == "/mcp" &&
                     call.request.headers.getAll("Mcp-Session-Id") == null
-                if (!authorize(header) && !(fresh && beginRead?.invoke(header) == true && authorize(header))) {
+                val from = call.request.headers.getAll(LINK)
+                val allowed = if (from != null) from.singleOrNull()?.let { proof?.linked(it) }?.let { link?.invoke(it, header) } == true
+                    else authorize(header) || fresh && beginRead?.invoke(header) == true && authorize(header)
+                if (!allowed) {
                     call.response.headers.append(HttpHeaders.WWWAuthenticate, "Bearer")
                     call.respond(HttpStatusCode.Unauthorized)
+                    finish()
+                    return@intercept
+                }
+                // Its tools would only refuse. "Not found" is how MCP tells a client to begin a new session.
+                val open = call.request.headers.getAll("Mcp-Session-Id")?.singleOrNull()
+                if (open != null && stale(open)) {
+                    call.respond(HttpStatusCode.NotFound)
                     finish()
                     return@intercept
                 }
@@ -113,7 +147,23 @@ internal class LocalMcpServer(
                         call.request.headers[HttpHeaders.TransferEncoding] != null) {
                         call.respond(HttpStatusCode.PayloadTooLarge)
                         finish()
+                        return@intercept
                     }
+                    val running = RunningCalls.Call()
+                    call.attributes.put(RUNNING, running)
+                    try {
+                        kotlinx.coroutines.withContext(running) { proceed() }
+                    } finally {
+                        calls.done(running)
+                    }
+                }
+            }
+            receivePipeline.intercept(ApplicationReceivePipeline.Before) { body ->
+                val running = context.attributes.getOrNull(RUNNING)
+                if (running != null && body is ByteReadChannel) {
+                    val bytes = body.toByteArray()
+                    calls.receive(context.request.headers["Mcp-Session-Id"], bytes, running)
+                    proceedWith(ByteReadChannel(bytes))
                 }
             }
             install(ContentNegotiation) { json(McpJson) }
@@ -134,11 +184,28 @@ internal class LocalMcpServer(
         }
     }
 
+    private fun reply(request: PairRequest): String? = when (request) {
+        is PairRequest.Number -> if (request.join == null || join == null) pair(request.number)
+            else join.invoke(request.number, request.join)
+        is PairRequest.Ask -> trust?.ask(request.peer)
+        is PairRequest.Answer -> runCatching { trust?.answer(request) }.getOrNull()
+    }
+
     @Synchronized
     fun stop() {
         val close = shutdown ?: return
         close()
         shutdown = null
+    }
+
+    private val owners = object : LinkedHashMap<String, Any>() {
+        override fun removeEldestEntry(eldest: Map.Entry<String, Any>) = size > 64
+    }
+
+    /** An MCP session opened by a peer that has since been replaced. Known from its first request on. */
+    private fun stale(session: String): Boolean {
+        val now = peer() ?: return false
+        return synchronized(owners) { owners.getOrPut(session) { now } } != now
     }
 
     private fun newSession(): Server {
@@ -155,7 +222,16 @@ internal class LocalMcpServer(
             return server
         }
         val scoped = sessionFeatures?.invoke() ?: local
-        server.registerScreenTools(scoped?.engine ?: sessionEngine?.invoke() ?: checkNotNull(engine), log, inventory, scoped, image, textOwner, visuals(), batchCloser?.invoke())
+        val owner = peer()
+        server.registerScreenTools(scoped?.engine ?: sessionEngine?.invoke() ?: checkNotNull(engine), log, inventory, scoped, image, textOwner, visuals(), batchCloser?.invoke(),
+            holdWait = { if (oauth() == null) HOLD_WAIT_MS else PUBLIC_HOLD_WAIT_MS }) { peer() == owner }
         return server
+    }
+
+    internal companion object {
+        const val REFUSAL_MS = 500L
+        /** Set by the link process alone, which signs it. */
+        const val LINK = "X-Coredoit-Link"
+        private val RUNNING = AttributeKey<RunningCalls.Call>("coredoit-running-call")
     }
 }

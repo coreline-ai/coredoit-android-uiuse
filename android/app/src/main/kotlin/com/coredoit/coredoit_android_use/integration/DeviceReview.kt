@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager.LayoutParams
 import android.widget.ImageView
+import com.coredoit.coredoit_android_use.ApprovalPanel
 import com.coredoit.coredoit_android_use.access.ControlService
 import com.coredoit.coredoit_android_use.engine.contract.Refused
 import java.util.concurrent.CountDownLatch
@@ -31,7 +32,7 @@ internal fun review(title: String, message: String, image: Bitmap?, valid: () ->
         }
         try {
             val box = AlertDialog.Builder(service, com.coredoit.coredoit_android_use.CoredoitStyle.THEME)
-                .setTitle(title).setMessage(message)
+                .setTitle(title)
                 .setNegativeButton("거절", null)
                 .setPositiveButton("이번 한 번 허용") { owner, _ ->
                     allowed.set((owner as AlertDialog).window?.decorView?.hasWindowFocus() == true &&
@@ -39,30 +40,36 @@ internal fun review(title: String, message: String, image: Bitmap?, valid: () ->
                 }
                 .setOnDismissListener { done.countDown() }
             if (repeatRegion && preview != null) {
-                box.setNeutralButton("같은 영역 2장 더 허용") { owner, _ ->
+                // Short, so all three fit side by side on a small phone; the text says which two.
+                box.setNeutralButton("2장 더 허용") { owner, _ ->
                     val ok = (owner as AlertDialog).window?.decorView?.hasWindowFocus() == true &&
                         !closed.get() && ControlService.instance === service && ControlService.ready()
                     repeated.set(ok)
                     allowed.set(ok)
                 }
             }
-            if (preview != null) box.setView(ImageView(service).apply {
+            val panel = if (preview == null) null else ApprovalPanel(service, ImageView(service).apply {
+                val metrics = service.resources.displayMetrics
                 adjustViewBounds = true
-                maxHeight = service.resources.displayMetrics.heightPixels / 2
+                maxHeight = metrics.heightPixels / 2
+                maxWidth = maxOf(metrics.widthPixels, metrics.heightPixels) * 2 / 5
                 setImageBitmap(preview)
-            })
+            }, listOf("" to message))
+            if (panel == null) box.setMessage(message) else box.setView(panel)
             dialog = box.create().apply {
                 window!!.setType(LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
                 window!!.addFlags(LayoutParams.FLAG_SECURE)
                 show()
                 com.coredoit.coredoit_android_use.CoredoitStyle.apply(this)
+                panel?.yieldTo(this)
                 getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
                 if (repeatRegion) getButton(AlertDialog.BUTTON_NEUTRAL)?.filterTouchesWhenObscured = true
             }
         } catch (_: RuntimeException) { done.countDown() }
     }
     try {
-        for (i in 1..240) {
+        // 45 seconds: an AI client usually gives up on a call after 60.
+        for (i in 1..180) {
             if (!valid()) break
             if (done.await(250, TimeUnit.MILLISECONDS)) {
                 if (allowed.get() && valid()) return repeated.get()

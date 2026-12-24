@@ -31,6 +31,7 @@ flutter build apk --release
 | 읽기 | `android_screen`, `android_find`, `android_wait` | 선택 앱의 현재 화면에서 조회, 정확히 일치하는 요소 검색, 조건 대기 |
 | 제어 | `android_open_app` | 선택 앱의 실행 화면만 요청 |
 | 제어 | `android_click`, `android_type`, `android_scroll`, `android_back`, `android_home` | 선택 앱의 최신 스냅샷 필요 |
+| 제어 | `android_click_sequence` | 자율 모드에서만. 최대 20번. 누를 때마다 창·버튼·다른 조작 요소가 처음 화면과 같은지 확인하고, 다르면 나머지를 보내지 않음 |
 | 제어 | `android_long_click` | 길게 누르기를 지원하는 요소에서만 실행 |
 | 제어 | `android_swipe` | 스크롤 요소 안에서 손가락 방향 `up`, `down`, `left`, `right` 중 하나만 허용 |
 
@@ -161,11 +162,11 @@ ChatGPT는 고정 클라이언트와 https://chatgpt.com/oauth/client.json 메�
 
 | 추가 도구 | 호출과 제한 |
 |---|---|
-| android_screenshot | android_screen 직후 snapshotId로 요청. 기기에서 미리보기 승인 대기 시 동일 snapshotId로 2초 간격 확인. 승인 후 JPEG와 frameId를 한 번 반환 |
+| android_screenshot | android_frame을 쓸 수 없는 세션에만 있다. android_screen 직후 snapshotId로 요청. 기기에서 미리보기 승인 대기 시 동일 snapshotId로 2초 간격 확인. 승인 후 JPEG와 frameId를 한 번 반환 |
 | android_ocr | 별도 새 snapshotId 필요. 기기에서 승인 후 한글·영문과 창 기준 픽셀 좌표 반환 |
-| android_switch_app | 간편 화면에서 탐색 허용 후 추가 앱 최대 세 개 선택. android_list_apps의 canSwitch 대상 package로 전환한 뒤 새 화면 조회. 전환 실패 시 세션 종료 가능 |
+| android_switch_app | 간편 화면에서 탐색 허용 후 추가 앱 최대 세 개 선택. android_list_apps의 canSwitch 대상 package로 전환한 뒤 새 화면 조회. 앱이 늦게 열리면 `still_opening`(세션 유지, 다시 요청), 다른 앱이 앞에 나오면 세션 종료 |
 
-Android 10~13에서 화면 이미지를 선택하면 세션 시작 시 시스템 화면 공유 승인과 지속 알림이 필요하다. Android 14 이상에서는 선택 앱의 창을 직접 캡처한다. OCR은 로컬 전용이다. 시스템 바 등 다른 창이 겹치거나 민감 화면으로 판단하면 거부될 수 있다. 전송 전 화면을 직접 확인한다. 승인 대기 시간은 최대 60초이며 요청이 끝나면 새 스냅샷을 발급받는다.
+Android 10~13에서 화면 이미지를 선택하면 세션 시작 시 시스템 화면 공유 승인과 지속 알림이 필요하다. Android 14 이상에서는 선택 앱의 창을 직접 캡처한다. OCR은 로컬 전용이다. 시스템 바 등 다른 창이 겹치거나 민감 화면으로 판단하면 거부될 수 있다. 전송 전 화면을 직접 확인한다. 승인 대기 시간은 최대 45초이며 요청이 끝나면 새 스냅샷을 발급받는다.
 
 - **작업 알림 예약·삭제**: 한 개의 요일·시각 알림을 교체하거나 삭제한다. Android 알림 권한을 처음 허용한 후 다시 저장한다. 예약은 자동 제어를 시작하지 않는다. 알림을 열고 새 세션을 승인한다.
 - **스크롤 반복 실행**: 제어와 반복을 선택하고 활성 앱의 유일한 스크롤 영역을 1~10회 앞으로 이동한다. 새 화면에서 대상이 불분명해지면 중지한다.

@@ -5,7 +5,6 @@ import com.coredoit.coredoit_android_use.engine.contract.*
 import java.security.MessageDigest
 import java.text.BreakIterator
 import java.util.Locale
-import java.util.UUID
 import kotlinx.serialization.json.*
 
 internal fun invalid(): Nothing = throw Refused("invalid_arguments")
@@ -35,6 +34,9 @@ internal data class Box(val l: Int, val t: Int, val r: Int, val b: Int) {
             if (n.size != 4 || n[0] >= n[2] || n[1] >= n[3]) invalid()
             return Box(n[0], n[1], n[2], n[3])
         }
+
+        /** Where [node] is, or null: apps also have nodes without any width or height. */
+        fun of(node: Node): Box? = runCatching { parse(node.bounds) }.getOrNull()
     }
 }
 
@@ -48,6 +50,20 @@ internal fun selectedText(raw: String, start: Int, end: Int): String {
 
 internal fun digest(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).toList()
 internal val Node.value get() = text.ifEmpty { description }
+
+/** What an action left behind: new words, and on/off states by node id of the returned snapshot. Only what there is. */
+internal fun JsonObjectBuilder.putChanges(words: List<String>, states: List<Node>, more: Boolean) {
+    if (words.isNotEmpty()) putJsonArray("changedText") { words.forEach { add(it) } }
+    if (states.isNotEmpty()) putJsonArray("changedState") {
+        for (node in states) addJsonObject { put("id", node.id); put("checked", node.checked) }
+    }
+    if (more) put("moreChanges", true)
+}
+
+/** Tells the AI why part of the app is missing from this observation. */
+internal fun JsonObjectBuilder.putKeyboard(screen: Screen) {
+    screen.keyboard?.let { put("keyboard", it) }
+}
 
 /** One MCP session, no persisted content. A cursor is not an action reference. */
 internal class TextReader {
@@ -67,19 +83,21 @@ internal class TextReader {
         val region = args["region"]?.let { Box.parse(args.str("region")) }
         var budget = args.number("limit", 12000)
         val old = previous
+        val delta = mode == "delta"
+        // Checked before reading: a comparison that cannot work must not replace the caller's snapshot.
+        if (delta && (old == null || old.id != args.str("since") || old.region != region))
+            throw Refused("baseline_required")
         val frame = engine.screen()
         val screen = frame.screen
-        val delta = mode == "delta"
-        if (delta && (old == null || old.id != args.str("since") ||
-                old.window != screen.windowId || old.region != region)) throw Refused("baseline_required")
+        if (delta && old?.window != screen.windowId) throw Refused("baseline_required")
         var partial = screen.truncated || screen.nodes.size > 256
         val hashes = linkedMapOf<String, List<Byte>>()
         val rows = mutableListOf<Node>()
         val clipped = mutableListOf<String>()
         for (n in screen.nodes.take(256)) {
-            if (n.value.isEmpty() && n.actions.isEmpty()) continue
+            if (n.value.isEmpty() && n.actions.isEmpty() && n.checked == null) continue
             if (region != null) {
-                val box = Box.parse(n.bounds)
+                val box = Box.of(n) ?: continue
                 if (!region.contains(box)) {
                     if (box.overlaps(region) && n.value.isNotEmpty()) partial = true
                     continue
@@ -87,7 +105,7 @@ internal class TextReader {
             }
             if (n.obscured) { partial = true; continue }
             if (n.clipped) { partial = true; clipped.add(n.id) }
-            val hash = digest(listOf(n.text,n.description,n.bounds,n.actions.joinToString()).joinToString { "${it.length}:$it" })
+            val hash = digest(listOf(n.text,n.description,n.bounds,n.actions.joinToString(),n.checked.orEmpty()).joinToString { "${it.length}:$it" })
             hashes[n.id] = hash
             if (delta && old?.rows?.get(n.id) == hash) continue
             val cost = n.value.length + if (format == "structured" && n.text.isNotEmpty()) n.description.length else 0
@@ -101,15 +119,17 @@ internal class TextReader {
             put("snapshotId", frame.snapshotId)
             put("package", screen.packageName)
             put("truncated", partial)
+            putKeyboard(screen)
             if (clipped.isNotEmpty()) putJsonArray("partialNodes") { clipped.distinct().forEach { add(it) } }
             if (delta && !partial) putJsonArray("removed") { (old!!.rows.keys - hashes.keys).forEach { add(it) } }
             if (format == "plain") put("text", rows.map { it.value }.filter { it.isNotEmpty() }.joinToString("\n"))
             else putJsonArray("items") {
-                for (n in rows) if (format == "compact") addJsonArray { add(n.id); add(n.value) }
+                for (n in rows) if (format == "compact") addJsonArray { add(n.id); add(n.value); n.checked?.let { add(it) } }
                 else addJsonObject {
                     put("id", n.id); put("bounds", n.bounds)
                     if (n.text.isNotEmpty()) put("text", n.text)
                     if (n.description.isNotEmpty()) put("description", n.description)
+                    n.checked?.let { put("checked", it) }
                     if (n.actions.isNotEmpty()) putJsonArray("actions") { n.actions.forEach { add(it) } }
                 }
             }
@@ -132,7 +152,7 @@ internal class TextReader {
             if (!breaks.isBoundary(end)) end = breaks.preceding(end)
             if (end <= start) throw Refused("limit_too_small")
         }
-        page = if (end == raw.length) null else Cursor(UUID.randomUUID().toString(), id, node, hash, end)
+        page = if (end == raw.length) null else Cursor(shortId(), id, node, hash, end)
         return buildJsonObject {
             put("text", raw.substring(start, end))
             put("hasMore", page != null)

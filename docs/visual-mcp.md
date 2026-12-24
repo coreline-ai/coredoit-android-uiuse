@@ -18,12 +18,12 @@ Android가 읽고 실행한다. 외부 AI가 화면에서 대상을 정하고, �
 
 브리지를 업데이트하고 재시작한다. 오프라인 목록은 후보일 뿐이며 Android의 인증된 tools/list와 android_status를 우선한다. 사설망에서는 기존 --scope browse 및 허용 패키지 제한을 유지한다. 공개 주소를 열 필요가 없다.
 
-1. android_launcher는 기기에서 이미 허용한 실행 대상만 반환한다. 현재 대상은 android_open_app, 추가로 허용한 전환 대상은 android_switch_app을 사용한다. 이름이 중복되면 패키지를 대조한다. 실제 홈·위젯을 촬영하거나 런처 아이콘 좌표를 누르는 기능이 아니다.
+1. android_list_apps는 기기에서 이미 허용한 앱만 반환한다. 쓰고 있는 앱은 android_open_app, canSwitch가 붙은 앱은 android_switch_app을 사용한다. 이름이 중복되면 패키지를 대조한다. 실제 홈·위젯을 촬영하거나 런처 아이콘 좌표를 누르는 기능이 아니다.
 2. android_screen 또는 [android_observe](text-mcp.md)로 텍스트·구조를 확인한다. 접근성 노드로 충분하면 좌표 요청을 하지 않는다. 노드가 없는 그림도 허용 앱의 창·루트와 보호 여부가 검증되어야 한다.
-3. visualProtocol=1이면 android_frame을 호출한다. region은 실제 화면 좌표의 좌·상·우·하이며 생략하면 캡처 가능한 앱 영역이다. 시스템 바 등 제외 영역과 겹치면 거부한다. 미리보기 동의가 있어야 JPEG가 반환된다. 기존 android_screenshot은 별도 관찰용이며 그 ID는 터치 권한이 아니다. 최신 브리지는 기존 screenshot의 동일 ID만 2초 간격으로 자동 조회한다.
+3. visualProtocol=1이면 android_frame을 호출한다. region은 실제 화면 좌표의 좌·상·우·하이며 생략하면 캡처 가능한 앱 영역이다. 시스템 바 등 제외 영역과 겹치면 거부한다. 미리보기 동의가 있어야 JPEG가 반환된다. 좌표 동작을 할 수 없는 이미지 공유 세션에는 android_frame 대신 android_screenshot이 있고, 그 ID는 터치 권한이 아니다. 브리지는 두 경우를 모두 android_frame 하나로 보여 주고, screenshot이 승인을 기다리면 같은 ID로 2초마다 대신 조회한다.
 4. 외부 AI가 **반환 JPEG의 원본 픽셀**로 위치를 선택한다. 채팅창에 축소 표시된 크기나 기기 전체 해상도를 사용하지 않는다. 아래 숫자는 계약 예시이며 실제 위치로 사용하지 않는다.
 5. Android가 같은 앱·창·화면인지 대조하고 터치 위치와 경로를 기기에 표시한다. 승인 후 다시 대조하여 실행한다. 원본 snapshotId는 이미 소비됐다. frameId는 같은 MCP 세션에서만 쓰며 60초가 지나면 새 관찰부터 시작한다. 기본은 한 요청에만 쓴다. **자율 모드에서는** 첫 제스처가 보내진 뒤에도 같은 frameId로 최대 20번 더 제스처할 수 있다(응답 `frameUsesLeft`). 이어지는 제스처는 창·회전·화면 크기가 같고, 대상 주변 48px의 픽셀이 원본 이미지와 같으며, 그 영역에 걸친 접근성 노드의 위치·내용 지문이 원본과 같을 때만 보낸다. 노드 지문은 해시만 남기고 원문은 보관하지 않는다. 다른 곳의 글자 변화(예: 계산기 표시 칸)는 막지 않는다. 거부되면 같은 frameId는 무효이고 새 이미지를 받는다. 새 이미지를 받으면 이전 frameId도 무효가 된다(2026-12-21, 끄는 상수 `FRAME_REUSE`).
-6. sent는 전달 결과다. 새 snapshotId, treeChanged, 선택적인 changedText를 확인한다. 텍스트 확장 시 캡처 영역 안에서 바뀐 텍스트 최대 16건만 제공한다. 시각 변화만 있는 화면은 새 JPEG가 필요하다. 실패·단절·결과 불명 시 동일 요청을 재전송하지 않는다.
+6. sent는 전달 결과다. 새 snapshotId, treeChanged, 선택적인 changedText를 확인한다. 다른 창이 열렸으면 windowChanged가 온다. nodeIdsMoved가 true면 노드 id가 다른 버튼을 가리키게 된 것이다. 자율 모드에서는 이런 경우 지금 화면의 노드가 함께 오므로 그 id를 쓰고, 노드가 없으면 화면을 다시 읽는다. 자율 모드가 아니면 승인한 이미지 영역 밖의 내용을 알려 주지 않도록 노드를 붙이지 않는다. 텍스트 확장 시 캡처 영역 안에서 바뀐 텍스트 최대 16건과, 상태가 바뀐 스위치·체크박스 changedState만 제공한다. 시각 변화만 있는 화면은 새 JPEG가 필요하다. 실패·단절·결과 불명 시 동일 요청을 재전송하지 않는다. 화면 아래에 붙은 키보드가 떠 있으면 응답에 keyboard(가린 영역)가 오고, 이미지는 키보드 바로 위까지만 잘라 보낸다. 키보드가 뜨기 전 이미지의 위치를 누르면 frame_geometry_changed로 멈추고 새 snapshotId를 준다. 떠 있거나 나뉜 키보드에서는 keyboard와 겹치지 않는 region만 허용한다. region이 없으면 unsafe_capture, 겹치면 unsafe_region이다. 화면을 거의 덮는 고정 키보드에서는 거부한다. 키보드가 나타나거나 움직이거나 사라지면 이전 이미지는 frame_geometry_changed로 멈춘다. Android 13 이하에서는 키보드의 실제 눌리는 자리를 따로 구분하지 않고 창 전체를 가린 것으로 본다. 대화 상자처럼 그림자 여백이 붙은 창은 여백이 좌우·상하로 똑같을 때만(한 축 합계 최대 512px) 잘라내고 창 부분만 보낸다. 크기가 그 밖의 방식으로 다르면 unsafe_capture로 거부한다. 이미지를 못 주는 이유는 구분해서 답한다. unsafe_capture는 보호된 화면이거나 안전한지 확인할 수 없는 화면, capture_timeout은 Android가 3초 안에 이미지를 주지 않은 경우, capture_failed는 Android가 촬영에 실패한 경우, stale_snapshot은 찍는 사이 화면이 바뀐 경우(새 snapshotId가 함께 온다)다. 뒤의 세 가지는 보호된 화면이라는 뜻이 아니므로 새 snapshotId로 다시 요청할 수 있다.
 
 ```json
 {"name":"android_frame","arguments":{"snapshotId":"<fresh>","region":"100 200 1100 900"}}
@@ -32,16 +32,23 @@ Android가 읽고 실행한다. 외부 AI가 화면에서 대상을 정하고, �
 MCP content는 JSON 텍스트와 image/jpeg이다. JSON에 frameId, snapshotId, screenWidth/Height, imageWidth/Height, captureRect, rotationDegrees, coordinates=jpeg_pixels가 있다. 좌표는 좌상단 0부터 시작하는 정수다.
 
 ```json
-{"name":"android_tap","arguments":{"frameId":"<frame>","x":420,"y":240,"count":1}}
+{"name":"android_gesture","arguments":{"frameId":"<frame>","kind":"tap","x":420,"y":240}}
 ```
 
-| 도구 | frameId 외 입력 | 제약 |
+좌표 동작은 `android_gesture` 하나이고 `kind`로 고른다. `frameId`, `kind`, `x`, `y`는 항상 필요하다. 그 종류에 없는 값을 함께 보내면 `invalid_arguments`이고, 보내지 않은 것이므로 frameId를 계속 쓸 수 있다.
+
+| kind | 더 필요한 입력 | 동작과 제약 |
 |---|---|---|
-| android_tap | x, y, count 선택 | 1 또는 2. 두 번째 직전 화면·시간이 다르면 second_tap_blocked, 첫 탭은 실행됐을 수 있다 |
-| android_long_press | x, y | 750ms |
-| android_drag | x, y, endX, endY | 직선 950ms. 앱별 길게 누른 후 드롭 동작은 보장하지 않는다 |
-| android_swipe_at | x, y, endX, endY | 직선 280ms |
-| android_scroll_at | x, y, direction, distance | 손가락 기준 up/down/left/right, JPEG 픽셀 거리 |
+| tap | 없음 | 65ms 한 번 |
+| double_tap | 없음 | 65ms 두 번, 사이 100ms. 두 탭을 한 제스처로 보내므로 첫 탭만 들어가는 일은 없지만, 화면 확인은 시작 직전 한 번뿐이다. 첫 탭으로 화면이 바뀌면 두 번째 탭은 바뀐 화면에 닿는다 |
+| long_press | 없음 | 750ms |
+| drag | endX, endY | 직선 950ms. 앱별 길게 누른 후 드롭 동작은 보장하지 않는다 |
+| swipe | endX, endY | 직선 280ms |
+| scroll | direction, distance | 손가락 기준 up/down/left/right, JPEG 픽셀 거리 |
+
+누른 버튼의 눌림 효과가 남아 있는 동안(K8에서 응답 뒤 0.5초 이내) **같은 자리**를 같은 이미지로 다시 누르면 `frame_target_changed`로 보내지 않는다. 0.5초 뒤나 다른 자리는 이어서 된다.
+
+2026-12-23 이전 판의 `android_tap`, `android_long_press`, `android_drag`, `android_swipe_at`, `android_scroll_at`, `android_launcher`는 없어졌다. 앱과 브리지는 같은 판을 써야 하며, 다르면 연결할 때 알려 준다.
 
 좌표식: 왼쪽 + floor((x + 0.5) × 영역 폭 / JPEG 폭). Y도 같다. 현재 회전 기준으로 캡처하므로 회전이 달라지면 변환하지 않고 거부한다. 전체 직선 경로에 실제 16px 여유가 필요하다. 승인 전후 접근성 트리는 전체를, 픽셀은 32px 칸 지문 중 **동작 경로 주변 48px 안의 칸만** 비교한다(2026-12-21 fix4). 그 범위에서 동영상·애니메이션이 바뀌면 거부된다. 범위 밖 커서 깜박임·시계는 막지 않는다. 자율 모드(전체 제어 + 이미지)에서는 이미지 미리보기와 위치 확인 창 없이 같은 검사만 거친다. 비밀번호·민감 노드, 불분명한 창·오버레이, 단색 캡처, 화면 꺼짐·권한 변경은 진행하지 않는다. 검사와 OS 이벤트 전달이 원자적이지 않으므로 전송·구매·삭제·보안 승인에는 쓰지 않는다.
 
@@ -58,7 +65,7 @@ android_text_copy와 android_text_select는 snapshotId, nodeId, start, end를 �
 ## 시각 묶음과 종료
 
 - 같은 승인 세션에서 여러 요청을 처리한다. 이미지가 없는 읽기 작업은 MediaProjection을 시작하지 않는다. 이미지가 필요한 경우 Android 10–13 최초 공유 동의는 사용자가 직접 한다. 정지나 만료 후 동의 정보를 재사용하지 않는다.
-- `canRequestRegionBurst`가 참이고 지정 영역이 앱 창의 1/4 이하인 경우에만 **같은 영역 2장 더 허용**을 선택할 수 있다. 같은 MCP 세션·권한·앱·창·방향·영역·구조·영역 밖 화면이 유지될 때만 60초 이내 추가 두 장을 허용한다. 영역 안 내용은 바뀔 수 있다. `repeatPreviewUsed`로 실제 재사용을 구분한다.
+- `canRequestRegionBurst`가 참이고 지정 영역이 앱 창의 1/4 이하인 경우에만 **2장 더 허용**(같은 영역)을 선택할 수 있다. 같은 MCP 세션·권한·앱·창·방향·영역·구조·영역 밖 화면이 유지될 때만 60초 이내 추가 두 장을 허용한다. 영역 안 내용은 바뀔 수 있다. `repeatPreviewUsed`로 실제 재사용을 구분한다.
 - 탭은 여전히 개별 승인한다. 전후 화면 차이를 창·회전·구조·영역·주변으로 구분한다. 동작 확인 전에는 지정 영역에 24px 여유를 둬 대조하며 승인 후에는 전체 앱 이미지를 대조한다. 불일치 시 과거 좌표로 재전송하지 않는다.
 - 일반 사설망 `batchProtocol=1`에서만 마지막에 `android_end_batch {}`를 호출한다. `batch_revoked`는 세션 무효화 응답이지 OS 종료 화면의 관찰 결과가 아니다. 구버전의 연결 해제만으로는 종료를 증명하지 못한다.
 

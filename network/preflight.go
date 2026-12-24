@@ -13,9 +13,11 @@ import (
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 	"tailscale.com/types/key"
+
+	"coredoit.local/android-use/network/outside"
 )
 
-// A preflight never uses openState (it can create files or migrate profiles).
+// A preflight never uses outside.OpenState (it can create files or migrate profiles).
 // Check all identity components before starting tsnet: starting a blank tsnet
 // node would begin interactive registration. Changes stay in this process.
 func existingProfile(dir string) (ipn.StateStore, tailcfg.StableNodeID) {
@@ -57,7 +59,7 @@ func existingProfile(dir string) (ipn.StateStore, tailcfg.StableNodeID) {
 		if id != "" && profile.ID == id && profile.Key == current && current == ipn.StateKey("profile-"+id) && profile.NodeID == prefs.Persist.NodeID && profile.LocalUserID == "" && (profile.ControlURL == "" || ipn.IsLoginServerSynonym(profile.ControlURL)) {
 			snapshot := new(mem.Store)
 			snapshot.LoadFromMap(entries)
-			return &sessionStore{disk: snapshot}, profile.NodeID
+			return outside.Without(snapshot), profile.NodeID
 		}
 	}
 	return nil, ""

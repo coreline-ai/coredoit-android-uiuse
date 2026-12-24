@@ -3,14 +3,17 @@ import argparse
 import contextlib
 import http.client
 import json
+import os
 import re
 import plistlib
 from pathlib import Path
+import socket
 import ssl
 import subprocess
+import sys
 
 from mcp_smoke import Client
-from private_pair import pair
+from private_pair import Registration, pair
 from usb_session import WORKFLOW, ApprovalFailure, Session, serve_offline
 
 TAILSCALE = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
@@ -29,12 +32,19 @@ class OfflinePeers(RuntimeError):
                       p.get("DNSName", "").rstrip(".").partition(".")[2] == suffix}
 
 
-def endpoint(status):
+class MacOffline(RuntimeError):
+    """This Mac itself has no tailnet right now, which says nothing about the peer."""
+
+
+def endpoint(status, pinned=None):
+    """The one Coredoit device online. For an approved connection [pinned] names it: other devices do not matter."""
     if status.get("BackendState") != "Running" or not status.get("Self", {}).get("Online"):
-        raise RuntimeError("Mac not connected")
+        raise MacOffline("Mac not connected")
     peers = [p for p in (status.get("Peer") or {}).values()
              if p.get("Online") and p.get("OS") == "android" and
              re.fullmatch(r"coredoit-use(-[0-9]+)?", p.get("HostName", ""))]
+    if pinned is not None:
+        peers = [p for p in peers if (p.get("ID"), p.get("DNSName", "").rstrip(".")) == tuple(pinned[1:])]
     if not peers:
         raise OfflinePeers(status)
     if len(peers) != 1:
@@ -80,10 +90,15 @@ def pin_peer(client, serial_file=None):
     if not all(isinstance(value, str) and value for value in identity):
         raise ApprovalFailure("private_peer")
 
-    def check():
+    def check(kept=False):
         require_usb_absent(serial_file)
+        if kept:
+            return
         try:
-            current = discover().peer_identity
+            current = discover(timeout=10, pinned=identity).peer_identity
+        except (MacOffline, OSError, subprocess.SubprocessError):
+            # The check itself could not run: nothing was sent, and no other machine was seen.
+            raise ConnectionAbortedError("Peer check unavailable") from None
         except OfflinePeers as exc:
             if identity in exc.known:
                 raise ConnectionAbortedError("Pinned peer offline") from None
@@ -93,10 +108,12 @@ def pin_peer(client, serial_file=None):
     client.check_peer = check
 
 
-def discover():
-    data = subprocess.run([TAILSCALE, "status", "--json"], capture_output=True,
-                          check=True, timeout=6).stdout
-    return endpoint(json.loads(data))
+def discover(timeout=20, pinned=None):
+    # A busy Mac has taken over 6 seconds; giving up here would waste a number the owner just approved.
+    # Started by an AI program outside a terminal, Tailscale would open as an app and never answer.
+    data = subprocess.run([TAILSCALE, "status", "--json"], capture_output=True, check=True, timeout=timeout,
+                          stdin=subprocess.DEVNULL, env=dict(os.environ, TAILSCALE_BE_CLI="1")).stdout
+    return endpoint(json.loads(data), pinned)
 
 
 def private_client():
@@ -135,7 +152,7 @@ def paired_client(notice, serial_file=None):
             stack.callback(proc.terminate)
             proc.stdin.write(number + "\n")
             proc.stdin.close()
-        pair(client, show)
+        pair(client, show, Registration(client.peer_identity[1]), socket.gethostname().split(".")[0])
     return client
 
 
@@ -145,6 +162,7 @@ def connected(client):
         yield client
     finally:
         client.headers.clear()
+        client.close()
 
 
 if __name__ == "__main__":
@@ -152,6 +170,8 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--notice")
     mode.add_argument("--probe", action="store_true", help="Check HTTPS, never request pairing")
+    mode.add_argument("--forget", action="store_true",
+                      help="Delete the remembered devices of this Mac. The next connection asks for a number.")
     parser.add_argument("--require-usb-absent", metavar="SERIAL_FILE", help="macOS hardware precondition; no ADB")
     parser.add_argument("--workflow", action="store_true", help="Require the exact private four-app switch contract")
     parser.add_argument("--package", action="append", help="Allowed package, repeat for OEM variants")
@@ -160,6 +180,14 @@ if __name__ == "__main__":
                         help="One private app for the stdio lifetime. Default read; disconnect/EOF revokes the device session.")
     parser.add_argument("--launch-only", action="store_true", help="Search and open only device-approved apps. No screen access.")
     args = parser.parse_args()
+    if args.forget:
+        if len(sys.argv) != 2:
+            parser.error("--forget takes no other option")
+        try:
+            print(f"이 Mac에서 기억한 기기 {Registration.forget()}대를 지웠습니다. 기기의 기억한 컴퓨터 목록에서도 이 컴퓨터를 지우세요.")
+        except ApprovalFailure:
+            raise SystemExit("키체인에서 지우지 못했습니다. 키체인을 잠금 해제한 뒤 다시 실행하세요.") from None
+        raise SystemExit(0)
     if args.launch_only and (args.probe or args.package or args.scope or args.workflow or args.batch):
         parser.error("--launch-only uses a separate device-approved list and no screen scope")
     if args.scope == "collect" and not args.batch:

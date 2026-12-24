@@ -30,9 +30,9 @@ def product(path):
         source_set = path.split("/")[3]
         if source_set in {"debug", "test", "androidTest", "sharedTest", "sharedDeviceTest"}:
             return False
-    elif not path.startswith(("lib/", "network/", "pigeons/")) and path != "android/app/build.gradle.kts":
+    elif not path.startswith(("lib/", "mac/", "network/", "pigeons/")) and path != "android/app/build.gradle.kts":
         return False
-    return path.endswith((".dart", ".kt", ".kts", ".java", ".xml", ".go"))
+    return path.endswith((".dart", ".kt", ".kts", ".java", ".xml", ".go", ".swift"))
 
 
 def check(base, staged):

@@ -206,3 +206,65 @@ class Choice extends StatelessWidget {
     );
   }
 }
+
+/// The one next step of a screen: solid colour, full width.
+class ActionButton extends StatelessWidget {
+  const ActionButton(
+    this.text,
+    this.icon, {
+    super.key,
+    required this.onPressed,
+    this.color = accent,
+    this.quiet = false,
+  });
+  final String text;
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final Color color;
+
+  /// Beside the main step: the same size, without its solid colour.
+  final bool quiet;
+
+  @override
+  Widget build(BuildContext context) => FilledButton.icon(
+    style: FilledButton.styleFrom(
+      minimumSize: Size(
+        double.infinity,
+        MediaQuery.sizeOf(context).height < 480 ? 46 : 52,
+      ),
+      backgroundColor: quiet ? surface : color,
+      foregroundColor: quiet ? color : canvas,
+      side: quiet ? const BorderSide(color: line) : null,
+      textStyle: label(15, weight: FontWeight.w600),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    ),
+    label: Text(text, textAlign: TextAlign.center),
+    icon: Icon(icon),
+    onPressed: onPressed,
+  );
+}
+
+/// Keeps the next step on screen while everything else scrolls.
+class ActionBar extends StatelessWidget {
+  const ActionBar(this.children, {super.key, this.side = 16});
+  final List<Widget> children;
+  final double side;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    top: false,
+    minimum: EdgeInsets.fromLTRB(side, 8, side, 12),
+    child: Align(
+      heightFactor: 1,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 600),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 6,
+          children: children,
+        ),
+      ),
+    ),
+  );
+}

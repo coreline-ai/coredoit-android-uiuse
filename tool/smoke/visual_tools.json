@@ -1,7 +1,7 @@
 [
   {
     "name": "android_frame",
-    "description": "Device-reviewed JPEG with geometry. Optional region in screen pixels: left top right bottom.",
+    "description": "JPEG of the screen, valid 60s. region: left top right bottom in screen pixels; required, and clear of the keyboard, while a floating or split keyboard is up. capture_timeout/capture_failed: no image this time, not a protected screen; ask again with a new snapshotId.",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -15,15 +15,19 @@
           "type": "string"
         }
       }
+    },
+    "annotations": {
+      "readOnlyHint": true
     }
   },
   {
-    "name": "android_tap",
-    "description": "Tap in android_frame JPEG pixels; optional count 1 or 2. Never retry. Autonomous: reuse frameId while frameUsesLeft>0; new frame after a refusal.",
+    "name": "android_gesture",
+    "description": "Touch x,y on the android_frame image. kind: tap, double_tap, long_press; drag (slow) and swipe (flick) also take endX,endY; scroll takes direction (of the finger) and distance in pixels. Never retry. Reuse frameId while frameUsesLeft>0; after a refusal take a new frame.",
     "inputSchema": {
       "type": "object",
       "required": [
         "frameId",
+        "kind",
         "x",
         "y"
       ],
@@ -31,58 +35,16 @@
         "frameId": {
           "type": "string"
         },
-        "x": {
-          "type": "integer"
-        },
-        "y": {
-          "type": "integer"
-        },
-        "count": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 2
-        }
-      }
-    }
-  },
-  {
-    "name": "android_long_press",
-    "description": "long_press in android_frame JPEG pixels. Never retry. Autonomous: reuse frameId while frameUsesLeft>0; new frame after a refusal.",
-    "inputSchema": {
-      "type": "object",
-      "required": [
-        "frameId",
-        "x",
-        "y"
-      ],
-      "properties": {
-        "frameId": {
-          "type": "string"
-        },
-        "x": {
-          "type": "integer"
-        },
-        "y": {
-          "type": "integer"
-        }
-      }
-    }
-  },
-  {
-    "name": "android_drag",
-    "description": "drag in android_frame JPEG pixels. Never retry. Autonomous: reuse frameId while frameUsesLeft>0; new frame after a refusal.",
-    "inputSchema": {
-      "type": "object",
-      "required": [
-        "frameId",
-        "x",
-        "y",
-        "endX",
-        "endY"
-      ],
-      "properties": {
-        "frameId": {
-          "type": "string"
+        "kind": {
+          "type": "string",
+          "enum": [
+            "tap",
+            "double_tap",
+            "long_press",
+            "drag",
+            "swipe",
+            "scroll"
+          ]
         },
         "x": {
           "type": "integer"
@@ -94,71 +56,6 @@
           "type": "integer"
         },
         "endY": {
-          "type": "integer"
-        }
-      }
-    }
-  },
-  {
-    "name": "android_swipe_at",
-    "description": "swipe_at in android_frame JPEG pixels. Never retry. Autonomous: reuse frameId while frameUsesLeft>0; new frame after a refusal.",
-    "inputSchema": {
-      "type": "object",
-      "required": [
-        "frameId",
-        "x",
-        "y",
-        "endX",
-        "endY"
-      ],
-      "properties": {
-        "frameId": {
-          "type": "string"
-        },
-        "x": {
-          "type": "integer"
-        },
-        "y": {
-          "type": "integer"
-        },
-        "endX": {
-          "type": "integer"
-        },
-        "endY": {
-          "type": "integer"
-        }
-      }
-    }
-  },
-  {
-    "name": "android_launcher",
-    "description": "Verified device-approved launch targets only. Not the home screen. Launch by package, never by unverified icon.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {},
-      "required": []
-    }
-  },
-  {
-    "name": "android_scroll_at",
-    "description": "Scroll by finger direction and distance in android_frame JPEG pixels. Never retry. Autonomous: reuse frameId while frameUsesLeft>0; new frame after a refusal.",
-    "inputSchema": {
-      "type": "object",
-      "required": [
-        "frameId",
-        "x",
-        "y",
-        "direction",
-        "distance"
-      ],
-      "properties": {
-        "frameId": {
-          "type": "string"
-        },
-        "x": {
-          "type": "integer"
-        },
-        "y": {
           "type": "integer"
         },
         "direction": {

@@ -27,6 +27,18 @@ class CoordinateMapperTest {
         assertThrows(Refused::class.java) { state.compare(changed,false) }
     }
 
+    /** Whole-picture fingerprints are only taken where they are compared: one that is missing never passes. */
+    @Test fun aMissingFingerprintNeverCountsAsEqual() {
+        val bare = state.copy(aroundTarget=emptyList(),full=emptyList(),context=emptyList())
+        assertEquals("frame_target_changed",assertThrows(Refused::class.java) { bare.compare(bare,false) }.code)
+        val near = bare.copy(aroundTarget=listOf(2))
+        near.compare(near,false)
+        assertEquals("frame_context_changed",assertThrows(Refused::class.java) { near.compare(near,true) }.code)
+        val p = PreviewGrant { 0L }
+        p.allow(this,bare) { true }
+        assertFalse(p.consume(this,bare))
+    }
+
     @Test fun previewIsScopedBoundedAndRevocable() {
         var time = 0L
         var live = true

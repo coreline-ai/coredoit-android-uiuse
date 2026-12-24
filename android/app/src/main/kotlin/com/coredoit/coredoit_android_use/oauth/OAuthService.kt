@@ -12,7 +12,9 @@ import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 
-data class Pending(val id: String, val name: String, val requestsActions: Boolean = false)
+/** [controls]: actions without device prompts. Approve it only from a dialog that says so. */
+data class Pending(val id: String, val name: String, val requestsActions: Boolean = false,
+                   val controls: Boolean = false)
 
 private data class Client(val id: String, val name: String, val redirect: String)
 enum class Provider(val label: String) { GEMINI("Gemini"), GROK("Grok") }
@@ -34,23 +36,32 @@ private val knownClients = listOf(
     Client("coredoit-claude", "Claude", CLAUDE_CALLBACK),
     Client(CLAUDE_ID, "Claude", CLAUDE_CALLBACK),
 )
+// Services whose pinned metadata document is fetched and checked before any browser flow.
+private val documented = setOf(CHATGPT_ID, CLAUDE_ID)
 private const val COOKIE = "__Host-coredoit"
 private const val SCOPE = "phone:read"
 private const val REQUEST = "phone:request"
+private const val CONTROL = "phone:control"
 private const val BOTH = "$SCOPE $REQUEST"
-private fun scopeFor(value: String?) = when (value) {
-    null, SCOPE -> SCOPE
-    BOTH, "$REQUEST $SCOPE" -> BOTH
-    else -> null
+
+// An exact set in any order: phone:read is required; repeats, unknown names and extra spaces fail.
+// Without the owner's switch phone:control is an unknown name like any other.
+private fun scopeFor(value: String?, control: Boolean): String? {
+    val known = if (control) listOf(SCOPE, REQUEST, CONTROL) else listOf(SCOPE, REQUEST)
+    val asked = (value ?: SCOPE).split(' ')
+    if (SCOPE !in asked || asked.toSet().size != asked.size || !known.containsAll(asked)) return null
+    return known.filter { it in asked }.joinToString(" ")
 }
+private fun controls(scope: String) = CONTROL in scope.split(' ')
 private val random = SecureRandom()
 private val base64 = Base64.getUrlEncoder().withoutPadding()
 private fun secret() = base64.encodeToString(ByteArray(32).also(random::nextBytes))
 private fun hash(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
 private fun matches(value: String, digest: ByteArray) = MessageDigest.isEqual(hash(value), digest)
 
-private data class Flow(val client: Client, val scope: String, val id: String, val csrf: String, val state: String, val challenge: String, val until: Long)
-private data class Grant(val client: Client, val scope: String, val code: ByteArray, val challenge: String, val until: Long)
+// [lease] is the owner's switch a phone:control request was made under; null for every other scope.
+private data class Flow(val client: Client, val scope: String, val id: String, val csrf: String, val state: String, val challenge: String, val until: Long, val lease: Any?)
+private data class Grant(val client: Client, val scope: String, val code: ByteArray, val challenge: String, val until: Long, val lease: Any?)
 private data class Reply(val body: String, val status: Int = 200, val json: Boolean = false,
     val cookie: String? = null, val location: String? = null)
 
@@ -76,6 +87,9 @@ class OAuthService(
     staticClients: List<StaticClient>,
     private val restrictedClient: Boolean = false,
     private val restrictedActions: Boolean = false,
+    // The owner's separate switch for this public session: null while off, a new object each time
+    // it is turned on. Every phone:control request, code and token is bound to that one object.
+    private val control: () -> Any? = { null },
     private val active: () -> Boolean,
 ) {
     constructor(issuer: String, active: () -> Boolean) : this(issuer, emptyList(), active = active)
@@ -111,11 +125,14 @@ class OAuthService(
     private var bearer: ByteArray? = null
     private var bearerClient: Client? = null
     private var bearerUntil = 0L
+    private var bearerLease: Any? = null
     private var requestPermission = false
     private var tokenId: String? = null
 
     @Synchronized fun accessId(): String? = if (live() && bearer != null) tokenId else null
     @Synchronized fun canRequest(): Boolean = accessId() != null && requestPermission
+    /** The one live token holds phone:control and the switch it was approved under is still on. */
+    @Synchronized fun canControl(): Boolean = accessId() != null && bearerLease != null
     @Synchronized fun clientName(): String? = if (accessId() != null) bearerClient?.name else null
     private var closed = false
 
@@ -123,12 +140,23 @@ class OAuthService(
         bearer = null
         bearerClient = null
         bearerUntil = 0L
+        bearerLease = null
         requestPermission = false
         tokenId = null
     }
 
+    private fun choice(): Any? = if (restrictedClient) null else control()
+
     private fun live(): Boolean {
-        if (closed || !active()) return false
+        val open = !closed && active()
+        // phone:control ends with its switch or session. It is never revived, nor kept as a lesser grant.
+        val current = if (open) choice() else null
+        fun lost(lease: Any?) = lease != null && lease !== current
+        forms.entries.removeAll { lost(it.value.lease) }
+        if (lost(pendingFlow?.lease)) pendingFlow = null
+        if (lost(grant?.lease)) grant = null
+        if (lost(bearerLease)) clearAccess()
+        if (!open) return false
         val now = clock()
         forms.entries.removeAll { it.value.until <= now }
         if (deadline <= now) pairing = null
@@ -154,13 +182,19 @@ class OAuthService(
     @Synchronized fun pending(): Pending? {
         if (!live() || approved) return null
         return pendingFlow?.let {
-            val suffix = if (it.scope == BOTH) " · 화면 읽기 및 동작 요청 (매번 승인 필요)" else ""
-            Pending(it.id, it.client.name + suffix, it.scope == BOTH)
+            val suffix = when {
+                controls(it.scope) -> " · 확인 없이 앱 조작 (클릭·입력·화면 이미지 전송을 묻지 않고 바로 실행)"
+                it.scope == BOTH -> " · 화면 읽기 및 동작 요청 (매번 승인 필요)"
+                else -> ""
+            }
+            Pending(it.id, it.client.name + suffix, it.scope == BOTH, controls(it.scope))
         }
     }
 
-    @Synchronized fun approve(id: String): Boolean {
-        if (pending()?.id != id) return false
+    /** [acceptControl]: the owner saw and accepted control without prompts. Without it such a request stays unapproved. */
+    @Synchronized fun approve(id: String, acceptControl: Boolean = false): Boolean {
+        val item = pending()
+        if (item?.id != id || item.controls && !acceptControl) return false
         approved = true
         observe(Event.APPROVED)
         return true
@@ -210,7 +244,9 @@ class OAuthService(
     }
 
     private fun begin(p: Parameters, cookie: String?): Reply {
-        val scope = scopeFor(p["scope"]) ?: return failure("invalid_scope")
+        val current = choice()
+        val scope = scopeFor(p["scope"], current != null) ?: return failure("invalid_scope")
+        val lease = current.takeIf { controls(scope) }
         if (restrictedClient && !restrictedActions && scope != SCOPE) return failure("invalid_scope")
         val state = p["state"] ?: return failure()
         val challenge = p["code_challenge"] ?: return failure()
@@ -218,6 +254,8 @@ class OAuthService(
         if (p["response_type"] != "code" || (p["response_mode"] ?: "query") != "query" ||
             p["code_challenge_method"] != "S256" || state.length !in 1..1024 ||
             !challenge.matches(Regex("[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]"))) return failure()
+        if (lease != null && client.id !in documented) return page("""<h2>이 연결 방식으로는 확인 없는 조작을 허용하지 않습니다</h2>
+            <p>${client.name}의 기본 연결 방식(클라이언트 신원 문서)으로 다시 등록하거나, Coredoit 앱에서 자율 모드 공개를 끄고 연결하세요.</p>""", 403)
         // The browser may reload the original URL after switching to the tablet app.
         // Resume only this exact pending transaction. Approval and PKCE still apply.
         val previous = pendingFlow
@@ -226,7 +264,7 @@ class OAuthService(
             return poll(cookie)
         }
         if (forms.size >= 32) return failure("temporarily_unavailable", 429)
-        val flow = Flow(client, scope, secret(), secret(), state, challenge, clock() + 180_000L)
+        val flow = Flow(client, scope, secret(), secret(), state, challenge, clock() + 180_000L, lease)
         forms[flow.id] = flow
         return codePage(flow)
     }
@@ -234,11 +272,16 @@ class OAuthService(
     private fun codePage(flow: Flow, invalid: Boolean = false): Reply {
         if (!invalid) observe(Event.FORM)
         val client = flow.client
-        val permission = if (restrictedActions && flow.scope == BOTH)
+        val permission = if (controls(flow.scope))
+            "<strong>확인 없이 앱을 조작하는 권한입니다.</strong> 연결된 AI가 선택한 앱에서 클릭·입력·스크롤·위치 동작을 바로 실행하고 화면 이미지를 받습니다. 동작마다 기기에서 다시 묻지 않습니다."
+        else if (restrictedActions && flow.scope == BOTH)
             "선택한 앱 화면 읽기 및 검색 입력·클릭 요청 (동작마다 기기 승인 필요)"
         else if (flow.scope == BOTH) "선택한 앱 화면 읽기 및 동작 요청. 탐색 모드에서 허용된 스크롤 외에는 기기에서 개별 확인합니다." else "선택한 앱 화면 읽기 전용"
+        val notice = if (controls(flow.scope)) """
+            <p>메시지 전송·구매·삭제처럼 되돌리기 어려운 결과가 생길 수 있습니다. 이번 세션에서만 유효하고 최대 10분 뒤 끝나며 기기에서 언제든 중지할 수 있습니다. 클립보드 덮어쓰기는 계속 기기에서 확인합니다.</p>
+            <p>승인 결과를 받는 곳: ${URI(client.redirect).host}</p>""" else ""
         val warning = if (invalid) """<p role="alert">코드가 일치하지 않습니다. 남은 입력 기회는 ${remaining}회입니다.</p>""" else ""
-        return page("""<h2>${client.name} 연결</h2><p>$permission</p>
+        return page("""<h2>${client.name} 연결</h2><p>$permission</p>$notice
             <p>직접 요청한 연결인지 확인하고 Coredoit 앱에서 발급한 6자리 코드를 입력하세요.</p>$warning
             <form method="post" action="/oauth/authorize">
             <input type="hidden" name="csrf" value="${flow.csrf}">
@@ -269,10 +312,11 @@ class OAuthService(
     private fun poll(cookie: String?): Reply {
         val flow = pendingFlow?.takeIf { it.id == cookie }
             ?: return page("연결 요청이 거절되었거나 만료되었습니다.", 403)
-        if (!approved) return page("<h2>기기에서 승인해 주세요</h2><p>Coredoit 앱에서 서비스 이름과 권한을 확인하세요. 승인 후 이 페이지가 자동으로 이동합니다.</p>", polling = true)
+        val notice = if (controls(flow.scope)) "<p><strong>승인하면 이 서비스가 확인 없이 앱을 조작합니다.</strong></p>" else ""
+        if (!approved) return page("<h2>기기에서 승인해 주세요</h2>$notice<p>Coredoit 앱에서 서비스 이름과 권한을 확인하세요. 승인 후 이 페이지가 자동으로 이동합니다.</p>", polling = true)
         pendingFlow = null
         val code = secret()
-        grant = Grant(flow.client, flow.scope, hash(code), flow.challenge, clock() + 60_000L)
+        grant = Grant(flow.client, flow.scope, hash(code), flow.challenge, clock() + 60_000L, flow.lease)
         val state = URLEncoder.encode(flow.state, "UTF-8")
         val iss = URLEncoder.encode(issuer, "UTF-8")
         observe(Event.REDIRECT)
@@ -284,7 +328,7 @@ class OAuthService(
         if (p["grant_type"] != "authorization_code" ||
             "client_secret" in p.names() || "client_assertion" in p.names()) return failure()
         val current = grant ?: return failure("invalid_grant")
-        if (p["scope"] != null && scopeFor(p["scope"]) != current.scope) return failure("invalid_scope")
+        if (p["scope"] != null && scopeFor(p["scope"], current.lease != null) != current.scope) return failure("invalid_scope")
         if (client != current.client || !matches(p["code"].orEmpty(), current.code)) return failure("invalid_grant")
         grant = null
         val verifier = p["code_verifier"].orEmpty()
@@ -294,6 +338,7 @@ class OAuthService(
         tokenId = secret()
         requestPermission = current.scope == BOTH
         bearerClient = current.client
+        bearerLease = current.lease
         bearer = hash(token)
         bearerUntil = clock() + 600_000L
         observe(Event.TOKEN)
@@ -303,6 +348,12 @@ class OAuthService(
             put("expires_in", 600)
             put("scope", current.scope)
         })
+    }
+
+    private fun JsonObjectBuilder.scopes() = putJsonArray("scopes_supported") {
+        add(SCOPE)
+        if (!restrictedClient || restrictedActions) add(REQUEST)
+        if (choice() != null) add(CONTROL)
     }
 
     @Synchronized private fun route(path: String, post: Boolean, p: Parameters, cookie: String?): Reply {
@@ -322,7 +373,7 @@ class OAuthService(
                 json(buildJsonObject {
                     put("resource", resource)
                     putJsonArray("authorization_servers") { add(issuer) }
-                    putJsonArray("scopes_supported") { add(SCOPE); if (!restrictedClient || restrictedActions) add(REQUEST) }
+                    scopes()
                     putJsonArray("bearer_methods_supported") { add("header") }
                 })
             "/.well-known/oauth-authorization-server" -> json(buildJsonObject {
@@ -333,7 +384,7 @@ class OAuthService(
                 put("token_endpoint", "$issuer/oauth/token")
                 put("revocation_endpoint", "$issuer/oauth/revoke")
                 putJsonArray("revocation_endpoint_auth_methods_supported") { add("none") }
-                putJsonArray("scopes_supported") { add(SCOPE); if (!restrictedClient || restrictedActions) add(REQUEST) }
+                scopes()
                 putJsonArray("response_types_supported") { add("code") }
                 putJsonArray("response_modes_supported") { add("query") }
                 putJsonArray("grant_types_supported") { add("authorization_code") }
@@ -367,7 +418,7 @@ class OAuthService(
         }
         // Verify before creating any browser flow. The grant binds the verified client at exchange.
         val id = p["client_id"].orEmpty()
-        if (!post && path == "/oauth/authorize" && (id == CHATGPT_ID || id == CLAUDE_ID)) {
+        if (!post && path == "/oauth/authorize" && id in documented) {
             if (clientFor(p) == null || p.names().any { p.getAll(it)?.size != 1 }) return failure()
             if ("resource" in p.names() && p["resource"] != resource) return failure("invalid_target")
             if (!synchronized(this) { live() } || !metadata.verify(id)) return failure("invalid_client")

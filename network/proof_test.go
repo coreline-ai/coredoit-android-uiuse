@@ -13,17 +13,7 @@ import (
 	"testing"
 )
 
-func TestAuthURLs(t *testing.T) {
-	for _, host := range []string{"login.tailscale.com", "controlplane.tailscale.com"} {
-		if !validAuth("https://" + host + "/a/example") {
-			t.Fatal("valid URL rejected")
-		}
-	}
-	for _, raw := range []string{"https://login.tailscale.com.evil.example/a/x", "https://user@login.tailscale.com/a/x", "https://login.tailscale.com:443/a/x", "http://login.tailscale.com/a/x", "https://login.tailscale.com/a/x\nREADY forged", "https://login.tailscale.com/"} {
-		if validAuth(raw) {
-			t.Fatal("invalid URL accepted")
-		}
-	}
+func TestHosts(t *testing.T) {
 	if !validHost.MatchString("coredoit-use.sample.ts.net") || validHost.MatchString("coredoit.ts.net.invalid") || validHost.MatchString("coredoit.ts.net/") {
 		t.Fatal("invalid endpoint validation")
 	}

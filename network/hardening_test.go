@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,48 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"tailscale.com/ipn"
 )
-
-func TestRouteStateNeverSurvivesRestart(t *testing.T) {
-	dir := t.TempDir()
-	before, err := openState(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := ipn.ServeConfigKey("sample")
-	if err := before.WriteState(ipn.MachineKeyStateKey, []byte("identity")); err != nil {
-		t.Fatal(err)
-	}
-	if err := before.disk.WriteState(id, []byte("stale registration")); err != nil {
-		t.Fatal(err)
-	}
-	active, err := openState(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := active.disk.ReadState(id); !errors.Is(err, ipn.ErrStateNotExist) {
-		t.Fatal("old routing state on disk")
-	}
-	if err := active.WriteState(id, []byte("session only")); err != nil {
-		t.Fatal(err)
-	}
-	if value, err := active.ReadState(id); err != nil || string(value) != "session only" {
-		t.Fatal("missing session state")
-	}
-	// Reopen without cleaning up the previous session (simulated force-stop).
-	restart, err := openState(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := restart.ReadState(id); !errors.Is(err, ipn.ErrStateNotExist) {
-		t.Fatal("restored routes")
-	}
-	if identity, err := restart.ReadState(ipn.MachineKeyStateKey); err != nil || string(identity) != "identity" {
-		t.Fatal("identity lost")
-	}
-}
 
 func TestPublicHTTPSGrant(t *testing.T) {
 	// Real TLS over a temporary localhost socket; Android is an in-memory fake.

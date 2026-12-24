@@ -18,7 +18,10 @@ class LocalFeatures(
     private val live: () -> Boolean,
     private val permitted: (AppCatalog.Target) -> Boolean,
     private val privateOnly: () -> Boolean = { false },
+    // False while the connected peer may not act without prompts: no switching, no other app names.
+    private val switchable: () -> Boolean = { true },
     private val audience: () -> Any? = { grant },
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
     private val bind: (AppCatalog.Target) -> ControlEngine,
     private val revoke: () -> Unit,
 ) {
@@ -31,6 +34,8 @@ class LocalFeatures(
 
     fun pinned(name: String) = targets[name]
     val packages get() = targets.keys
+    /** For the owner's own dialogs: the name they know, not the package. */
+    internal val activeLabel get() = targets.getValue(active).label
     private val delivery = com.coredoit.coredoit_android_use.capture.PreviewDelivery(SystemClock::elapsedRealtime)
     fun discardImage() = delivery.clear()
     internal fun actionOwner(): Any? = audience()?.takeIf {
@@ -42,7 +47,7 @@ class LocalFeatures(
      * frames and coordinate actions run without a per-step prompt. Every window, sensitivity,
      * staleness, lock and time check still applies; only the human confirmation is skipped.
      */
-    internal fun autonomous(): Boolean = engine.fullControl() && valid(Feature.IMAGE, active)
+    internal fun autonomous(): Boolean = engine.fullControl() && has(Feature.IMAGE) && valid(Feature.IMAGE, active)
     internal fun textOwner(): Any? = audience()?.takeIf { valid(Feature.TEXT, active) }
     fun networkEligible(public: Boolean) = grant.features.all {
         it == Feature.TEXT || it == Feature.IMAGE || it == Feature.BROWSE || (!public && it == Feature.SWITCH)
@@ -75,15 +80,16 @@ class LocalFeatures(
         return data
     }
 
-    internal fun launchable() = targets.values.filter {
-        (it.name == active || valid(Feature.SWITCH,it.name)) && permitted(it)
-    }
-
-    fun alternatives() = targets.values.filter { it.name != active && permitted(it) }
+    fun alternatives() = if (!switchable()) emptyList() else targets.values.filter { it.name != active && permitted(it) }
+    fun canSwitch() = has(Feature.SWITCH) && switchable()
 
     fun has(feature: Feature) = feature in grant.features
-    fun <T> serial(block: () -> T): T {
-        if (!busy.compareAndSet(false, true)) throw Refused("busy")
+    /** [wait] is asked while another call holds the turn; nothing of [block] has run then. */
+    fun <T> serial(wait: () -> Boolean = { false }, block: () -> T): T {
+        while (!busy.compareAndSet(false, true)) {
+            if (!wait()) throw Refused("busy")
+            Thread.sleep(20)
+        }
         try {
             if (!live()) throw Refused("cancelled")
             val result = block()
@@ -93,35 +99,46 @@ class LocalFeatures(
     }
 
     private fun valid(feature: Feature, pkg: String) = live() &&
-        grant.allows(grant, feature, pkg, SystemClock.elapsedRealtime()) &&
+        (feature != Feature.SWITCH || switchable()) &&
+        grant.allows(grant, feature, pkg, clock()) &&
         permitted(targets.getValue(pkg))
 
-    fun switchTo(pkg: String) {
+    /**
+     * Sent, or unknown: `still_opening` when the app was launched but is not in front yet, and everything stays as
+     * it was; `transition_failed` when something else came up instead, which ends the session.
+     */
+    fun switchTo(pkg: String): Outcome {
         if (!valid(Feature.SWITCH, pkg)) throw Refused("blocked_app")
         // The current target may only be out of front (after back or home); bringing it back is open_app.
         if (active == pkg) throw Refused("already_active")
+        if (engine.paused()) throw Refused("paused")
         discardImage()
         val next = targets.getValue(pkg)
         val ok = { valid(Feature.SWITCH, pkg) }
+        var launched = false
         try {
-            val sent = switcher.switchTo(pkg, ok,
-                { PlatformCommands(next, ok).open().outcome == "sent" },
+            val seen = switcher.switchTo(pkg, ok,
+                { PlatformCommands(next, ok).open().outcome.also { launched = it != "not_sent" } == "sent" },
                 { ControlService.instance?.rootInActiveWindow?.packageName?.toString() })
-            if (!sent || !ok()) throw Refused("transition_failed")
+            if (seen == AppSwitcher.Result.LATE && ok()) return Outcome("unknown", "still_opening")
+            if (seen != AppSwitcher.Result.ARRIVED || !ok()) throw Refused("transition_failed")
             val fresh = bind(next)
-            // Wait out the transition before judging the switch; a still unreadable target revokes.
-            if (!fresh.settle() || !ok()) throw Refused("transition_failed")
+            // The app is in front; the tool itself reports whether its screen can be read yet.
+            if (!ok()) throw Refused("transition_failed")
             active = pkg
             engine = fresh
+            return Outcome("sent")
         } catch (e: Exception) {
             revoke()
+            if (launched) return Outcome("unknown", "transition_failed")
             throw Refused("transition_failed")
         }
     }
 
     fun <T> capture(id: String, feature: Feature, permittedNow: () -> Boolean = { true }, output: (Frame, List<Line>) -> T): T {
         val pkg = active
-        val ok = { permittedNow() && valid(feature, pkg) && active == pkg }
+        val ok = { permittedNow() && valid(feature, pkg) && active == pkg && !engine.paused() }
+        if (engine.paused()) throw Refused("paused")
         if (!ok()) throw Refused("cancelled")
         val snapshot = engine.consumeForCapture(id)
         val service = ControlService.instance ?: throw Refused("not_ready")
@@ -129,7 +146,7 @@ class LocalFeatures(
         try {
             val lines = if (feature == Feature.OCR) OcrEngine.recognize(frame, ok) else emptyList()
             val kind = if (feature == Feature.OCR) "인식한 문자" else "화면 이미지"
-            if (!autonomous()) review("$kind 전송", "$pkg\n승인된 MCP 클라이언트(원격 포함)에 이 화면 한 장을 전송합니다. 민감한 정보가 보이면 거절하세요.",
+            if (!autonomous()) review("$kind 전송", "${targets.getValue(pkg).label}\n승인된 MCP 클라이언트(원격 포함)에 이 화면 한 장을 전송합니다. 민감한 정보가 보이면 거절하세요.",
                 frame.bitmap, ok)
             if (!ok() || service.rootInActiveWindow?.packageName?.toString() != pkg)
                 throw Refused("cancelled")

@@ -1,6 +1,7 @@
 package com.coredoit.coredoit_android_use
 
 import com.coredoit.coredoit_android_use.advanced.Feature
+import com.coredoit.coredoit_android_use.session.SessionManager
 import com.coredoit.coredoit_android_use.update.ReleaseCheck
 import com.coredoit.coredoit_android_use.automation.Reminders
 import android.content.Intent
@@ -9,6 +10,7 @@ import android.provider.Settings
 import android.view.WindowManager
 import com.coredoit.coredoit_android_use.bridge.ControlApi
 import com.coredoit.coredoit_android_use.bridge.ControlStatus
+import com.coredoit.coredoit_android_use.bridge.FlutterError
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
@@ -36,8 +38,11 @@ class MainActivity : FlutterActivity(), ControlApi {
         UsbApprovalProvider.foreground = this
     }
 
+    private var pairing: PairPanel? = null
+
     override fun onPause() {
         privatePrompt?.dismiss()
+        pairing?.close()
         updateOffer = null
         launchPicker = null
         preparation.take()
@@ -97,7 +102,7 @@ class MainActivity : FlutterActivity(), ControlApi {
     }
 
     private fun startOptions(target: String, control: Boolean, features: Set<Feature>, apps: Set<String>,
-                             startPrivate: Boolean,
+                             startPrivate: Boolean, minutes: Int,
                              reply: io.flutter.plugin.common.MethodChannel.Result) {
         val idle = checkNotNull(runtime.idleEpoch())
         val projection = android.os.Build.VERSION.SDK_INT < 34 && Feature.IMAGE in features
@@ -109,16 +114,18 @@ class MainActivity : FlutterActivity(), ControlApi {
             runtime.start(target, control, { result ->
                 val epoch = idle + 1
                 fun ready() {
-                    if (!startPrivate) {
-                        runtime.saveLastSettings(target, control, features, apps, false)
+                    // A saved computer needs nothing here: the session itself opens the way for it. The wish is
+                    // kept, for an owner who goes back to the previous way.
+                    if (!startPrivate || !runtime.previousWay) {
+                        runtime.saveLastSettings(target, control, features, apps, startPrivate, minutes)
                         return reply.success(null)
                     }
                     runtime.connectNetwork({ connected ->
                         if (connected.isSuccess) {
-                            runtime.saveLastSettings(target, control, features, apps, true)
+                            runtime.saveLastSettings(target, control, features, apps, true, minutes)
                             reply.success(null)
                         } else {
-                            runtime.stopIfCurrent(epoch)
+                            runtime.stopIfCurrent(epoch, null)
                             reply.error("private_failed", null, null)
                         }
                     }, expectedEpoch = epoch)
@@ -131,10 +138,10 @@ class MainActivity : FlutterActivity(), ControlApi {
                         .putExtra("epoch", epoch).putExtra("consent", data))
                     ready()
                 } catch (_: Exception) {
-                    runtime.stopIfCurrent(epoch)
+                    runtime.stopIfCurrent(epoch, null)
                     reply.error("capture_failed", null, null)
                 }
-            }, features, apps, idle)
+            }, features, apps, idle, minutes)
         }
         check(onProjection == null)
         if (!projection) return start(null)
@@ -179,8 +186,12 @@ class MainActivity : FlutterActivity(), ControlApi {
         io.flutter.plugin.common.MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
             "coredoit/local").setMethodCallHandler { call, reply ->
             try {
-                check((call.method in setOf("features", "recent", "recentLaunch", "lastSettings", "sessionInfo") || hasWindowFocus()) && !isFinishing)
+                check((call.method in setOf("features", "recent", "recentLaunch", "lastSettings", "sessionInfo", "trustedComputers", "linkInfo", "notificationsEnabled", "appIcon") || hasWindowFocus()) && !isFinishing)
                 when (call.method) {
+                    // Publishing with full control is a separate, explicit request; never part of saved settings.
+                    "publishControl" -> runtime.connectNetwork({ result ->
+                        result.fold({ reply.success(null) }, { reply.error("failed", null, null) })
+                    }, funnel = true, control = true)
                     "recentLaunch" -> {
                         val idle = checkNotNull(runtime.idleEpoch())
                         runtime.launchChoices(savedOnly = true) { choices ->
@@ -219,9 +230,57 @@ class MainActivity : FlutterActivity(), ControlApi {
                         reply.success(null)
                     }
                     "features" -> reply.success(runtime.localOptions())
+                    "pause" -> {
+                        runtime.pause(call.arguments as Boolean)
+                        reply.success(null)
+                    }
                     "recent" -> runtime.recent { reply.success(it) }
+                    "appIcon" -> runtime.appIcon(call.argument<String>("package")!!) { reply.success(it) }
                     "lastSettings" -> runtime.lastSettings { reply.success(it) }
                     "sessionInfo" -> reply.success(runtime.sessionInfo())
+                    "trustedComputers" -> runtime.trustedComputers { result ->
+                        result.fold({ reply.success(it) }, { reply.error("unavailable", null, null) })
+                    }
+                    "linkInfo" -> runtime.linkInfo { result ->
+                        result.fold({ reply.success(it) }, { reply.error("unavailable", null, null) })
+                    }
+                    // The number stays in this dialog. Only the name of the computer comes back.
+                    "pairComputer" -> {
+                        check(pairing == null && runtime.idleEpoch() != null && !runtime.previousWay)
+                        pairing = PairPanel(this) { name ->
+                            pairing = null
+                            reply.success(name)
+                        }.also(PairPanel::show)
+                    }
+                    "setPreviousWay" -> runtime.setPreviousWay(call.arguments as Boolean) { result ->
+                        result.fold({ reply.success(null) }, { reply.error("failed", null, null) })
+                    }
+                    "setOutside" -> runtime.setOutside(call.arguments as Boolean) { result ->
+                        result.fold({ reply.success(null) }, { reply.error("failed", null, null) })
+                    }
+                    "loginOutside" -> runtime.loginOutside { result ->
+                        result.fold({ reply.success(null) }, { reply.error("failed", null, null) })
+                    }
+                    "openOutsideLogin" -> {
+                        openBrowser(runtime.outsideLogin())
+                        reply.success(null)
+                    }
+                    "forgetOutside" -> runtime.forgetOutside { result ->
+                        result.fold({ reply.success(null) }, { reply.error("failed", null, null) })
+                    }
+                    "forgetLinked" -> runtime.forgetLinked(call.argument<String>("id")) { result ->
+                        result.fold({ reply.success(null) }, { reply.error("failed", null, null) })
+                    }
+                    "forgetComputer" -> runtime.forgetComputer(call.argument<String>("id")!!) { result ->
+                        result.fold({ reply.success(null) }, { reply.error("failed", null, null) })
+                    }
+                    "notificationsEnabled" -> reply.success(
+                        getSystemService(android.app.NotificationManager::class.java)?.areNotificationsEnabled() == true)
+                    "openNotificationSettings" -> {
+                        startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+                        reply.success(null)
+                    }
                     "remember" -> {
                         runtime.remember(call.argument<String>("target"))
                         reply.success(null)
@@ -247,7 +306,8 @@ class MainActivity : FlutterActivity(), ControlApi {
                         check(!runtime.status(false).active)
                         val features = call.argument<List<String>>("features")!!.map(Feature::valueOf).toSet()
                         startOptions(call.argument<String>("target")!!, call.argument<Boolean>("control")!!,
-                            features, call.argument<List<String>>("apps")!!.toSet(), call.argument<Boolean>("private") == true, reply)
+                            features, call.argument<List<String>>("apps")!!.toSet(), call.argument<Boolean>("private") == true,
+                            call.argument<Int>("minutes") ?: SessionManager.DEFAULT_MINUTES, reply)
                     }
                     "run" -> {
                         runtime.runLocal(Feature.valueOf(call.argument<String>("feature")!!),
@@ -277,7 +337,8 @@ class MainActivity : FlutterActivity(), ControlApi {
             if (call.method == "review") review(call.arguments as? String ?: "", reply)
             else reply.notImplemented()
         }
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // Setting up, waiting for a number and reading a result all happen here with hands off the screen.
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ControlApi.setUp(flutterEngine.dartExecutor.binaryMessenger, this)
     }
 
@@ -296,8 +357,26 @@ class MainActivity : FlutterActivity(), ControlApi {
     override fun connectNetwork(callback: (Result<Unit>) -> Unit) = runtime.connectNetwork(callback)
     override fun connectFunnel(callback: (Result<Unit>) -> Unit) = runtime.connectNetwork(callback, true)
     override fun issueCode(callback: (Result<String>) -> Unit) = runtime.issueCode(callback)
-    override fun approvePairing(id: String, callback: (Result<Unit>) -> Unit) =
-        runtime.approvePairing(id, callback)
+    override fun approvePairing(id: String, callback: (Result<Unit>) -> Unit) {
+        val name = runtime.pendingControl(id) ?: return runtime.approvePairing(id, callback = callback)
+        // The strongest permission gets its own native warning, on top of the button in the app.
+        val box = android.app.AlertDialog.Builder(this, CoredoitStyle.THEME)
+            .setTitle("확인 없는 앱 조작을 허용할까요?")
+            .setMessage("$name\n\n인터넷으로 연결된 이 서비스의 AI가 선택한 앱에서 클릭·입력·좌표 동작을 바로 실행하고 화면 이미지를 받습니다. " +
+                "동작마다 다시 묻지 않습니다. 메시지 전송·구매·삭제가 실제로 일어날 수 있습니다.\n\n" +
+                "직접 시작한 연결일 때만 허용하세요. 이번 세션에서만 유효하고 최대 10분 뒤 끝납니다. 세션 중지를 누르면 바로 끊깁니다.")
+            .setNegativeButton("거부") { _, _ ->
+                // Reported as a refusal, so the app never says "approved" after this button.
+                runtime.denyPairing(id) { callback(Result.failure(FlutterError("denied", "Not approved", null))) }
+            }
+            .setPositiveButton("확인 없이 조작 허용") { _, _ -> runtime.approvePairing(id, acceptControl = true, callback = callback) }
+            .setOnCancelListener { callback(Result.failure(IllegalStateException("Not approved"))) }
+            .create()
+        box.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        box.show()
+        CoredoitStyle.apply(box)
+        box.getButton(android.app.AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
+    }
     override fun denyPairing(id: String, callback: (Result<Unit>) -> Unit) =
         runtime.denyPairing(id, callback)
     override fun setRemoteActions(enabled: Boolean, callback: (Result<Unit>) -> Unit) =
@@ -327,5 +406,5 @@ class MainActivity : FlutterActivity(), ControlApi {
     override fun startSession(target: String, control: Boolean, callback: (Result<ControlStatus>) -> Unit) =
         runtime.start(target, control, callback)
 
-    override fun stopSession(callback: (Result<ControlStatus>) -> Unit) = runtime.stop(callback)
+    override fun stopSession(callback: (Result<ControlStatus>) -> Unit) = runtime.stop(callback = callback)
 }

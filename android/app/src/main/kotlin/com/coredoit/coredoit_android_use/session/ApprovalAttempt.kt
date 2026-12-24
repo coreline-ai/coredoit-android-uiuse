@@ -4,6 +4,13 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
+/**
+ * What an approved dialog answers with. The USB bridge accepts a grant and nothing beside it, so
+ * [remembered] is part of the answer only when the dialog asked about it.
+ */
+internal fun approvalAnswer(grant: String, remembered: Boolean?): Map<String, Any> =
+    if (remembered == null) mapOf("grant" to grant) else mapOf("grant" to grant, "remember" to remembered)
+
 /** A single dialog. Only the original caller can await a grant; diagnostics contain no token. */
 internal class ApprovalAttempt(
     private val clock: () -> Long,

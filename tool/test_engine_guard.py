@@ -52,9 +52,11 @@ class EngineGuardTest(unittest.TestCase):
     def test_untracked_product_code_and_duplicate(self):
         self.write("lib/new.dart", 'const result = "BUSAN-02";')
         self.write("network/main.go", 'const path = "--fixture-oauth"')
+        self.write("network/engine/hub.go", 'const app = "com.coredoit.fixture"')
+        self.write("mac/Sources/App.swift", 'let model = LocalModel.shared')
         self.write(ENGINE, OLD * 2)
         result = self.guard(1)
-        for hit in ("lib/new.dart:1", "network/main.go:1", "Engine.kt:2"):
+        for hit in ("lib/new.dart:1", "network/main.go:1", "network/engine/hub.go:1", "App.swift:1", "Engine.kt:2"):
             self.assertIn(hit, result)
 
     def test_staged_and_working_tree_are_distinct(self):

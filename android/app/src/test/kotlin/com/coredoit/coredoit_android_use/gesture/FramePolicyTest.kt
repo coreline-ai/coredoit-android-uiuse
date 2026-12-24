@@ -103,6 +103,51 @@ class FramePolicyTest {
         assertEquals("frame_target_changed", code(state(tiles = emptyList())))
     }
 
+    @Test fun aKeyboardThatAppearsMovesOrHidesStopsAGesture() {
+        // Tree and pixels are the same every time: nothing under the keyboard has to change.
+        val free = Box(0, 560, 600, 1145)
+        val beside = geometry.copy(area = free, crop = free, jpegWidth = 600, jpegHeight = 585,
+            keyboard = Box(700, 300, 1300, 700))
+        val ac = guardBox(259, 621, 259, 621)
+        fun stops(before: Geometry, now: Geometry) {
+            for (check in listOf<(FrameState, FrameState) -> Unit>(
+                { a, b -> a.compare(b, afterReview = false, guard = ac) },
+                { a, b -> a.compare(b, afterReview = true, guard = ac) },
+                { a, b -> a.compareContinuation(b, ac) }))
+                assertEquals("frame_geometry_changed", assertThrows(Refused::class.java) {
+                    check(state(shape = before), state(shape = now))
+                }.code)
+        }
+        // Dragged, resized, hidden, shown again; none of these places touches the image.
+        stops(beside, beside.copy(keyboard = Box(900, 300, 1500, 700)))
+        stops(beside, beside.copy(keyboard = Box(700, 300, 1300, 800)))
+        stops(beside, beside.copy(keyboard = null))
+        stops(beside.copy(keyboard = null), beside)
+        // From a frame of the whole window to the region left beside the keyboard, and back.
+        val whole = geometry.copy(crop = free, jpegWidth = 600, jpegHeight = 585)
+        stops(whole, beside)
+        stops(beside, whole)
+        state(shape = beside).compareContinuation(state(shape = beside.copy()), ac)
+        // A preview allowed for one place is not used for another.
+        val grant = PreviewGrant { 0 }
+        val small = whole.copy(crop = Box(0, 560, 400, 800), jpegWidth = 400, jpegHeight = 240)
+        grant.allow(this, state(shape = small)) { true }
+        assertFalse(grant.consume(this, state(shape = small.copy(keyboard = Box(700, 300, 1300, 700)))))
+    }
+
+    @Test fun noFrameOrGestureCanReachTheKeyboard() {
+        val keys = Box(700, 300, 1300, 700)
+        fun shape(crop: Box) = Geometry(1920, 1200, 1, area, crop, crop.r - crop.l, crop.b - crop.t, keys)
+        for (crop in listOf(area, Box(0, 42, 701, 1200), Box(800, 400, 900, 500)))
+            assertEquals("unsafe_region", assertThrows(Refused::class.java) { shape(crop) }.code)
+        // Right beside it: the last accepted pixel still keeps 16px away.
+        val left = shape(Box(0, 42, 700, 1200))
+        fun at(x: Int) = left.stroke(kotlinx.serialization.json.Json.parseToJsonElement("""{"x":$x,"y":400}""")
+            as kotlinx.serialization.json.JsonObject, false)
+        assertEquals(683, at(683).x1)
+        for (x in listOf(684, 699, 700, 1000)) assertThrows(Refused::class.java) { at(x) }
+    }
+
     @Test fun fingerprintsSeparateContent() {
         assertEquals(fingerprint("AC"), fingerprint("AC"))
         assertNotEquals(fingerprint("AC"), fingerprint("C"))

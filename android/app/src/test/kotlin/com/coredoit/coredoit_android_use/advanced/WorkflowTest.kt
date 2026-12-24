@@ -18,6 +18,6 @@ class WorkflowTest {
     @Test fun switchAcrossFour() {
         var time = 0L
         val switch = AppSwitcher(apps, apps.first(), { time }, { time += it })
-        for (app in apps.drop(1)) assertTrue(switch.switchTo(app, { true }, { true }, { app }))
+        for (app in apps.drop(1)) assertEquals(AppSwitcher.Result.ARRIVED, switch.switchTo(app, { true }, { true }, { app }))
     }
 }

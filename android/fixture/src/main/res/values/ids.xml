@@ -7,4 +7,10 @@
     <item type="id" name="busan_row"/>
     <item type="id" name="detail_code"/>
     <item type="id" name="reset_search"/>
+    <item type="id" name="open_press"/>
+    <item type="id" name="press_a"/>
+    <item type="id" name="press_b"/>
+    <item type="id" name="press_result"/>
+    <item type="id" name="press_input"/>
+    <item type="id" name="press_done"/>
 </resources>

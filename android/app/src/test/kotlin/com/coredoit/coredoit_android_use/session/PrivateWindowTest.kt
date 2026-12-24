@@ -7,6 +7,16 @@ class PrivateWindowTest {
     private var now = 0L
     private val window = PrivateWindow("test.app", true) { now }
 
+    @Test fun approvalReopensTheSwitchedAppOnlyInsideTheAllowedSet() {
+        val allowed = setOf("clock", "calculator")
+        assertTrue(opensOnApproval("clock", "clock", true, allowed))
+        // Reconnecting after android_switch_app: the prompt names the app in use.
+        assertTrue(opensOnApproval("calculator", "clock", true, allowed))
+        assertFalse(opensOnApproval("calculator", "clock", false, allowed))
+        assertFalse(opensOnApproval("bank", "clock", true, allowed))
+        assertFalse(opensOnApproval("calculator", null, true, allowed))
+    }
+
     @Test fun explicitOpenRetiresPreviousReaderAndNeverRunsOnRenewal() {
         val read = PrivateWindow("org.example.reader", false, scroll = true) { now }
         val old = "Bearer " + read.approve(repeatRead = true)

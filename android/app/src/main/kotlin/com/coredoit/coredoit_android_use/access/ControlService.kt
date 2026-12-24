@@ -10,11 +10,12 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
+import com.coredoit.coredoit_android_use.session.SessionEnd.Reason
 
 class ControlService : AccessibilityService() {
     companion object {
         @Volatile private var active: ControlService? = null
-        @Volatile var onRevoked: (() -> Unit)? = null
+        @Volatile internal var onRevoked: ((Reason) -> Unit)? = null
 
         @Volatile private var boundPort: AndroidScreenPort? = null
 
@@ -38,6 +39,13 @@ class ControlService : AccessibilityService() {
         val connected: Boolean get() = active != null
         internal val instance: ControlService? get() = active
 
+        /** For the owner's screen only, after [ready] refused; null when nothing here explains it. */
+        internal fun refusal(): Reason? {
+            val service = active ?: return Reason.ACCESSIBILITY
+            if (service.getSystemService(PowerManager::class.java)?.isInteractive != true) return Reason.SCREEN_OFF
+            return Reason.LOCKED.takeIf { !ready() }
+        }
+
         fun ready(): Boolean {
             val service = active ?: return false
             val lock = service.getSystemService(KeyguardManager::class.java) ?: return false
@@ -49,7 +57,7 @@ class ControlService : AccessibilityService() {
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF && active === this@ControlService) {
-                onRevoked?.invoke()
+                onRevoked?.invoke(Reason.SCREEN_OFF)
             }
         }
     }
@@ -69,7 +77,7 @@ class ControlService : AccessibilityService() {
             registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
             registered = true
         }
-        if (active != null && active !== this) onRevoked?.invoke()
+        if (active != null && active !== this) onRevoked?.invoke(Reason.ACCESSIBILITY)
         active = this
         updateFilter()
         boundPort?.changed()
@@ -79,7 +87,7 @@ class ControlService : AccessibilityService() {
         if (active === this) {
             active = null
             bindPort(null)
-            onRevoked?.invoke()
+            onRevoked?.invoke(Reason.ACCESSIBILITY)
         }
         if (registered) {
             unregisterReceiver(screenOff)

@@ -6,6 +6,10 @@ import com.coredoit.coredoit_android_use.access.ControlService
 import com.coredoit.coredoit_android_use.engine.contract.AppCommands
 import com.coredoit.coredoit_android_use.engine.contract.Outcome
 
+/** Opens an app as its launcher icon would: in its own task, so the Coredoit icon still leads back here. */
+internal fun launcherIntent(app: android.content.ComponentName): Intent = Intent.makeMainActivity(app)
+    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+
 class PlatformCommands(
     private val target: AppCatalog.Target,
     private val allowed: () -> Boolean
@@ -16,8 +20,7 @@ class PlatformCommands(
         val service = ControlService.instance ?: return denied()
         if (!allowed()) return denied()
         return try {
-            service.startActivity(Intent.makeMainActivity(target.component).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
+            service.startActivity(launcherIntent(target.component))
             Outcome("sent")
         } catch (_: android.content.ActivityNotFoundException) {
             Outcome("not_sent", "unavailable")

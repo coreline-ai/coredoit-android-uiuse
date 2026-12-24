@@ -10,6 +10,8 @@ class ActionConsentTest {
     private var token: String? = "first"
     private val gate = ActionConsent({ now }) { token }
     private var calls = 0
+    /** Runs inside the platform's own check, which then refuses because of an event; null once used up. */
+    private var event: (() -> Unit)? = null
     private var screen = Screen("com.coredoit.fixture", 5, 1, listOf(
         Node("a", "확인", "", listOf("click", "type", "scroll"), "12,20", "target")), false)
     private val port = object : ScreenPort {
@@ -17,6 +19,7 @@ class ActionConsentTest {
         override fun awaitChange(revision: Long, timeoutMs: Long) = Unit
         override fun perform(expected: Screen, command: Command, allowed: () -> Boolean): Outcome {
             check(allowed() && expected == screen)
+            event?.let { happens -> event = null; happens(); return Outcome("not_sent", "stale_snapshot") }
             calls++
             return Outcome("sent")
         }
@@ -52,6 +55,17 @@ class ActionConsentTest {
         assertEquals("expired", gate.status())
     }
 
+    @Test fun approvalForASwitchIsRefusedWhenItsStateChangedMeanwhile() {
+        fun state(value: String) { screen = screen.copy(nodes = screen.nodes.map { it.copy(checked = value) }) }
+        gate.enable(true)
+        state("off")
+        assertEquals("pending_approval", request().outcome)
+        val item = approve()
+        state("on")
+        assertEquals("stale_snapshot", engine.deliver(item).errorCode)
+        assertEquals(0, calls)
+    }
+
     @Test fun scopedNavigationNeverAutoApprovesWritingOrUsesAStaleScreen() {
         screen = screen.copy(packageName = "org.example.notes")
         val browse = ControlEngine(port, { true }, { false }, screen.packageName, consent = gate, browse = true)
@@ -62,7 +76,7 @@ class ActionConsentTest {
         assertEquals("sent", run("scroll", "forward").outcome)
         val prior = gate.scrollLease()!!
         val stale = browse.screen().snapshotId
-        screen = screen.copy(revision = 3)
+        screen = screen.copy(revision = 3, nodes = screen.nodes.map { it.copy(bounds = "0 5 10 15") })
         assertEquals("stale_snapshot", browse.execute(Command("scroll", stale, "a", "forward")).errorCode)
         assertEquals("pending_approval", run("type", "hello").outcome)
         assertTrue(browse.canBrowse())
@@ -107,6 +121,22 @@ class ActionConsentTest {
         screen = screen.copy(revision = 7)
         assertEquals("sent", engine.deliver(approved).outcome)
         assertEquals("cancelled", engine.deliver(approved).errorCode)
+        assertEquals(1, calls)
+    }
+
+    @Test fun anEventThatChangesNothingDoesNotUseUpAnApproval() {
+        gate.enable(true)
+        request()
+        event = { screen = screen.copy(revision = 8) }
+        assertEquals("sent", engine.deliver(approve()).outcome)
+        assertEquals(1, calls)
+        // A screen that did change needs a new decision, and typing is never handed over twice.
+        request()
+        event = { screen = screen.copy(revision = 9, nodes = screen.nodes.map { it.copy(text = "다름") }) }
+        assertEquals("stale_snapshot", engine.deliver(approve()).errorCode)
+        request("type", "값")
+        event = { screen = screen.copy(revision = 10) }
+        assertEquals("stale_snapshot", engine.deliver(approve()).errorCode)
         assertEquals(1, calls)
     }
 

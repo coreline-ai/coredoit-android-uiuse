@@ -30,6 +30,17 @@ class MainActivity : Activity() {
     private var reversed = false
     private var detail = false
 
+    // Counts taps and long presses apart, so either way of sending one leaves visible proof.
+    private class PressItem(val name: String, val viewId: Int) {
+        var short = 0
+        var long = 0
+        val summary get() = "$name · 짧게 $short · 길게 $long"
+    }
+    private val pressItems = listOf(PressItem("누르기 가", R.id.press_a), PressItem("누르기 나", R.id.press_b))
+    private var lastPress = NO_PRESS
+
+    private companion object { const val NO_PRESS = "마지막 누름: 없음" }
+
     private data class Entry(val label: String, val code: String)
     private val entries = List(32) { index ->
         when (index) {
@@ -43,6 +54,13 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         reversed = savedInstanceState?.getBoolean("reversed") ?: false
+        savedInstanceState?.getIntArray("presses")?.let { counts ->
+            pressItems.forEachIndexed { index, item ->
+                item.short = counts[index * 2]
+                item.long = counts[index * 2 + 1]
+            }
+        }
+        lastPress = savedInstanceState?.getString("lastPress") ?: NO_PRESS
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT
@@ -53,6 +71,8 @@ class MainActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("reversed", reversed)
+        outState.putIntArray("presses", pressItems.flatMap { listOf(it.short, it.long) }.toIntArray())
+        outState.putString("lastPress", lastPress)
         super.onSaveInstanceState(outState)
     }
 
@@ -126,6 +146,40 @@ class MainActivity : Activity() {
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
     }
 
+    /**
+     * Its own page: an image is refused while a password field is on screen. The items are side by
+     * side, so a floating or split keyboard can cover one and leave the other.
+     */
+    private fun showPress() {
+        detail = true
+        val last = label(lastPress, 20f).apply { id = R.id.press_result }
+        val items = LinearLayout(this)
+        for (item in pressItems) items.addView(label(item.summary, 17f).apply {
+            id = item.viewId
+            background = plate(surface)
+            gravity = Gravity.CENTER
+            minHeight = dp(96)
+            isFocusable = true
+            fun record(result: String) {
+                text = item.summary
+                lastPress = "마지막 누름: ${item.name} · $result"
+                last.text = lastPress
+            }
+            setOnClickListener { record("짧게 ${++item.short}회") }
+            setOnLongClickListener {
+                record("길게 ${++item.long}회")
+                true
+            }
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(10) })
+        val content = column()
+        content.row(label("COREDOIT   /   FIXTURE", 13f, accent))
+        content.row(last)
+        content.row(items)
+        content.row(field(R.id.press_input, "키보드 열기", false))
+        content.row(button(R.id.press_done, "검색 화면으로") { showSearch() })
+        setContentView(page(content))
+    }
+
     private fun showSearch() {
         detail = false
         val content = column()
@@ -147,6 +201,8 @@ class MainActivity : Activity() {
                 matches.isEmpty() -> "일치하는 항목이 없습니다."
                 else -> "검색 결과"
             }
+            // Only before a search: the result list keeps its place and its order.
+            if (query.isEmpty()) results.row(button(R.id.open_press, "누르기·키보드 시험") { showPress() })
             for (entry in matches) {
                 results.row(label(entry.label, 17f).apply {
                     if (entry.code == "BUSAN-02") id = R.id.busan_row

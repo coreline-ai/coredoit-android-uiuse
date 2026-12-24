@@ -1,6 +1,9 @@
 import contextlib
+import errno
+import http.client
 import io
 import json
+import ssl
 import unittest
 from unittest.mock import Mock
 from codex_private import endpoint, connected
@@ -56,7 +59,7 @@ class PrivateBridgeTests(unittest.TestCase):
         client = endpoint(self.status)
         pin_peer(client)
         self.peer["Online"] = False
-        with patch("codex_private.discover", side_effect=lambda: endpoint(self.status)), patch(
+        with patch("codex_private.discover", side_effect=lambda **_: endpoint(self.status)), patch(
                 "http.client.HTTPSConnection") as transport:
             with self.assertRaises(ConnectionAbortedError):
                 client.request("tools/list", {}, 1)
@@ -64,6 +67,97 @@ class PrivateBridgeTests(unittest.TestCase):
             with self.assertRaises(ApprovalFailure):
                 client.request("tools/list", {}, 2)
             transport.assert_not_called()
+
+    def test_another_device_beside_the_approved_one_changes_nothing(self):
+        from unittest.mock import patch
+        from codex_private import pin_peer
+        from mcp_smoke import NotSent
+        from usb_session import ApprovalFailure
+        self.status["Self"]["ID"] = "mac"
+        self.peer["ID"] = "original"
+        client = endpoint(self.status)
+        pin_peer(client)
+        self.status["Peer"]["2"] = dict(self.peer, ID="second", HostName="coredoit-use-1",
+                                        DNSName="coredoit-use-1.example.ts.net.")
+        with patch("codex_private.subprocess.run") as run, patch("http.client.HTTPSConnection") as transport:
+            def check():
+                run.return_value.stdout = json.dumps(self.status)
+                client.check_peer()
+            check()
+            # The approved one alone is offline: a break, never a reason to use the other.
+            self.peer["Online"] = False
+            with self.assertRaises(NotSent):
+                run.return_value.stdout = json.dumps(self.status)
+                client.request("tools/call", {"name": "android_click"}, 1)
+            # The same name on another machine is final.
+            self.peer.update(ID="replaced", Online=True)
+            with self.assertRaises(ApprovalFailure):
+                check()
+            transport.assert_not_called()
+        # A new connection still needs exactly one candidate.
+        with self.assertRaises(RuntimeError):
+            endpoint(self.status)
+
+    def test_a_check_that_cannot_run_is_a_break_and_sends_nothing(self):
+        import subprocess
+        from unittest.mock import patch
+        from codex_private import pin_peer
+        from mcp_smoke import NotSent
+        from usb_session import ApprovalFailure
+        self.status["Self"]["ID"] = "mac"
+        self.peer["ID"] = "original"
+        client = endpoint(self.status)
+        pin_peer(client)
+        offline = dict(self.status, Self=dict(ID="mac", Online=False))
+        with patch("codex_private.subprocess.run") as run, patch("http.client.HTTPSConnection") as transport:
+            for fault in (subprocess.TimeoutExpired("tailscale", 10), subprocess.CalledProcessError(1, "tailscale"),
+                          BlockingIOError(), None):
+                run.side_effect = fault
+                run.return_value.stdout = json.dumps(offline)
+                with self.subTest(fault=fault), self.assertRaises(NotSent):
+                    client.request("tools/call", {"name": "android_click"}, 1)
+            self.assertLessEqual(run.call_args.kwargs["timeout"], 10)
+            # An AI program started as an app hands on no terminal, and Tailscale would then open as an app too.
+            self.assertEqual(run.call_args.kwargs["env"]["TAILSCALE_BE_CLI"], "1")
+            # Seeing the wrong machine is still final, also right after such a break.
+            self.peer["ID"] = "other"
+            run.return_value.stdout = json.dumps(self.status)
+            with self.assertRaises(ApprovalFailure):
+                client.request("tools/call", {"name": "android_click"}, 2)
+            transport.assert_not_called()
+
+    def test_only_a_failed_connection_counts_as_unsent(self):
+        from unittest.mock import patch
+        from mcp_smoke import NotSent
+        client = endpoint(self.status)
+        with patch("http.client.HTTPSConnection") as transport:
+            conn = transport.return_value
+            for fault in (TimeoutError(), ConnectionRefusedError(), OSError(errno.EHOSTUNREACH, "x"),
+                          OSError(errno.ENETUNREACH, "x"), OSError(errno.ENETDOWN, "x")):
+                conn.connect.side_effect = fault
+                with self.assertRaises(NotSent):
+                    client.request("tools/call", {"name": "android_click"}, 1)
+            # A certificate that fails its check is not a lost network.
+            for fault in (ssl.SSLCertVerificationError(errno.ENETDOWN, "x"), OSError(errno.EACCES, "x")):
+                conn.connect.side_effect = fault
+                with self.assertRaises(type(fault)) as raised:
+                    client.request("tools/call", {"name": "android_click"}, 1)
+                self.assertNotIsInstance(raised.exception, NotSent)
+            conn.request.assert_not_called()
+            conn.connect.side_effect = None
+            # Once sent, a lost network or half an answer leaves the result unknown.
+            for fault in (OSError(errno.ENETDOWN, "x"), http.client.IncompleteRead(b""), BrokenPipeError()):
+                conn.getresponse.side_effect = fault
+                with self.assertRaises(ConnectionError) as raised:
+                    client.request("tools/call", {"name": "android_click"}, 1)
+                self.assertNotIsInstance(raised.exception, NotSent)
+            conn.getresponse.side_effect = TimeoutError()
+            with self.assertRaises(TimeoutError) as raised:
+                client.request("tools/call", {"name": "android_click"}, 1)
+            self.assertNotIsInstance(raised.exception, NotSent)
+            # Connecting is limited to 10 s, the answer to 30: only the first may be called unsent.
+            conn.sock.settimeout.assert_called_with(30)
+            self.assertEqual(transport.call_args.kwargs["timeout"], 10)
 
     def test_wireless_requires_device_absent_and_inventory_valid(self):
         import plistlib

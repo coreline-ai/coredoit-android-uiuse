@@ -25,7 +25,10 @@ internal fun fingerprint(value: String): Long {
 internal fun guardBox(x: Int, y: Int, u: Int, v: Int) =
     Box(minOf(x,u)-GUARD, minOf(y,v)-GUARD, maxOf(x,u)+GUARD, maxOf(y,v)+GUARD)
 
-/** No bitmaps or screen strings survive. A session owns exactly one preview grant. */
+/**
+ * No bitmaps or screen strings survive. A session owns exactly one preview grant.
+ * Fingerprints over the whole picture are taken only where they are compared; a missing one never counts as equal.
+ */
 internal data class FrameState(
     val window: Int, val geometry: Geometry, val tree: List<Byte>,
     val aroundTarget: List<Byte>, val full: List<Byte>, val context: List<Byte>,
@@ -68,10 +71,10 @@ internal data class FrameState(
             geometry != current.geometry -> "frame_geometry_changed"
             tree != current.tree -> "frame_tree_changed"
             guard != null -> if (changedNear(current, guard)) "frame_target_changed" else return
-            aroundTarget != current.aroundTarget -> "frame_target_changed"
+            aroundTarget.isEmpty() || aroundTarget != current.aroundTarget -> "frame_target_changed"
             // Before manual approval, harmless pixel drift outside the guarded crop
             // can be reviewed. After approval the whole reviewed window must match.
-            afterReview && full != current.full -> "frame_context_changed"
+            afterReview && (full.isEmpty() || full != current.full) -> "frame_context_changed"
             else -> return
         }
         throw Refused(failure)
@@ -114,7 +117,7 @@ internal class PreviewGrant(private val now: () -> Long) {
         permit = null
         if (prior.engine !== engine || now() >= prior.until || !prior.live() ||
             prior.state.window != state.window || prior.state.geometry != state.geometry ||
-            prior.state.context != state.context) return false
+            state.context.isEmpty() || prior.state.context != state.context) return false
         if (--prior.left > 0) permit = prior
         return true
     }

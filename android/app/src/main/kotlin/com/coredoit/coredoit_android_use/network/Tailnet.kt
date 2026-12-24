@@ -22,7 +22,8 @@ internal object TailnetUrl {
         value.matches(Regex("https://[a-z0-9-]+[.][a-z0-9-]+[.]ts[.]net/mcp"))
 }
 
-internal class Tailnet(private val binary: File, private val directory: File) {
+/** [lost] is told when the network process ended without being asked to; it may be called from any thread. */
+internal class Tailnet(private val binary: File, private val directory: File, private val lost: () -> Unit = {}) {
     data class View(val state: String, val url: String? = null)
     private val idle = View(if (binary.isFile && binary.canExecute()) "idle" else "unavailable")
     @Volatile var view = idle
@@ -51,7 +52,7 @@ internal class Tailnet(private val binary: File, private val directory: File) {
     }
 
     private fun resetCheck() {
-        probe?.destroyForcibly()
+        probe?.destroyForcibly()?.waitFor(1, TimeUnit.SECONDS)
         probe = null
         setupState = null
         approval = null
@@ -179,6 +180,7 @@ internal class Tailnet(private val binary: File, private val directory: File) {
                     "ERROR certificate" -> "certificate_error"
                     else -> "error"
                 })
+                lost()
                 return false
             }
             line.startsWith("READY ") && TailnetUrl.endpoint(url) -> {
@@ -197,6 +199,7 @@ internal class Tailnet(private val binary: File, private val directory: File) {
         if (child !== process) return
         stop()
         view = View("error")
+        lost()
     }
 
     @Synchronized fun stop() {

@@ -8,6 +8,13 @@ class ApprovalAttemptTest {
     private val events = mutableListOf<String>()
     private val attempt = ApprovalAttempt({ now }) { events.add(it) }
 
+    @Test fun onlyADialogThatAskedAboutRememberingAnswersIt() {
+        // tool/smoke/usb_session.py matches the whole USB answer: one more key and no approval connects.
+        assertEquals(mapOf("grant" to "token"), approvalAnswer("token", null))
+        assertEquals(mapOf("grant" to "token", "remember" to false), approvalAnswer("token", false))
+        assertEquals(mapOf("grant" to "token", "remember" to true), approvalAnswer("token", true))
+    }
+
     @Test fun distinguishesMissingWindowFocusAndNoResponse() {
         for (phase in 0..2) {
             val a = ApprovalAttempt({ now }) {}

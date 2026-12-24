@@ -19,6 +19,27 @@ class SessionManagerTest {
         assertFalse(sessions.active)
     }
 
+    @Test fun aLongerSessionEndsAtTheChosenTimeAndNoOtherLengthExists() {
+        assertEquals(0L, sessions.totalMs)
+        sessions.start(fixture, true, 30)
+        assertEquals(1_800_000L, sessions.remainingMs())
+        assertEquals(1_800_000L, sessions.totalMs)
+        val auth = "Bearer ${sessions.token}"
+        now += 1_799_999
+        assertTrue(sessions.authorize(auth))
+        now++
+        assertFalse(sessions.authorize(auth))
+        assertFalse(sessions.active)
+        for (minutes in listOf(0, -10, 1, 11, 31, 60, Int.MAX_VALUE)) {
+            assertThrows(IllegalArgumentException::class.java) { sessions.start(fixture, true, minutes) }
+            assertFalse(sessions.active)
+        }
+        assertEquals(30, SessionManager.MINUTES.max())
+        // The next session is a short one again unless the owner chooses otherwise.
+        sessions.start(fixture, true)
+        assertEquals(600_000L, sessions.totalMs)
+    }
+
     @Test fun historyIsBoundedAndAcceptsOnlyKnownNames() {
         val log = ActivityLog()
         repeat(24) { log.record("screen", ActivityLog.Result.OK) }
@@ -98,5 +119,15 @@ class SessionManagerTest {
         sessions.stop()
         assertFalse(sessions.authorize(next))
         assertNull(sessions.token)
+    }
+
+    @Test fun startAndStopAreAnnouncedOnce() {
+        val seen = mutableListOf<String?>()
+        sessions.onChange = { seen.add(it) }
+        sessions.stop()
+        sessions.start(fixture, true)
+        sessions.stop()
+        sessions.stop()
+        assertEquals(listOf<String?>(fixture, null), seen)
     }
 }

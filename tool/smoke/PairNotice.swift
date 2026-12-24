@@ -7,7 +7,7 @@ app.setActivationPolicy(.accessory)
 let panel = NSPanel(contentRect: NSRect(x: frame.maxX - 362, y: frame.maxY - 135,
                                        width: 350, height: 120),
                     styleMask: [.nonactivatingPanel, .titled], backing: .buffered, defer: false)
-panel.title = "Coredoit · P11 사설망 연결"
+panel.title = "Coredoit · 안드로이드 연결"
 panel.level = .floating
 panel.ignoresMouseEvents = true
 panel.hidesOnDeactivate = false
@@ -16,7 +16,7 @@ let text = NSTextField(labelWithString: number)
 text.font = .monospacedDigitSystemFont(ofSize: 42, weight: .semibold)
 text.frame = NSRect(x: 0, y: 50, width: 350, height: 55)
 text.alignment = .center
-let hint = NSTextField(labelWithString: "태블릿과 번호가 같은 경우에만 승인하세요.")
+let hint = NSTextField(labelWithString: "기기에 뜬 번호와 같을 때만 승인하세요.")
 hint.frame = NSRect(x: 0, y: 15, width: 350, height: 25)
 hint.alignment = .center
 panel.contentView?.addSubview(text)

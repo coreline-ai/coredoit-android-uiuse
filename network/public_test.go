@@ -139,3 +139,59 @@ func TestPublicPost(t *testing.T) {
 		}
 	}
 }
+
+// Permissions are decided on the device. The relay must not reorder, merge or add scopes.
+func TestPublicRelayLeavesPermissionsToTheDevice(t *testing.T) {
+	document := `{"scopes_supported":["phone:read","phone:request","phone:control"]}`
+	seen := ""
+	h := publicHandler(fakeTransport(func(r *http.Request) (*http.Response, error) {
+		seen = r.URL.RequestURI()
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(document)), Header: http.Header{"Content-Type": {"application/json"}}}, nil
+	}), sampleHost)
+	for _, path := range []string{
+		resourceMetadata,
+		"/oauth/authorize?scope=phone%3Acontrol+phone%3Aread",
+		"/oauth/authorize?scope=phone%3Aread&scope=phone%3Aread+phone%3Acontrol",
+		"/oauth/authorize?scope=phone%3Aread++phone%3Acontrol+phone%3Acontrol",
+	} {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Host = sampleHost
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 200 || seen != path || rec.Body.String() != document {
+			t.Fatalf("relay changed a permission request: %s", path)
+		}
+	}
+}
+
+func TestPublicActionStopsWhenTheDeviceRefusesTheToken(t *testing.T) {
+	// An image-sized answer passes whole; after the device ends the grant only a new sign-in is offered.
+	frame := strings.Repeat("A", 1400000)
+	live := true
+	h := publicHandler(fakeTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("Authorization") != "Bearer cau_example" {
+			t.Fatal("credential changed")
+		}
+		if !live {
+			return &http.Response{StatusCode: 401, Body: io.NopCloser(strings.NewReader("details")), Header: http.Header{"Www-Authenticate": {"Bearer"}}}, nil
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(frame)), Header: http.Header{"Content-Type": {"application/json"}}}, nil
+	}), sampleHost)
+	call := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/mcp", strings.NewReader("{}"))
+		req.Host = sampleHost
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer cau_example")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := call(); rec.Code != 200 || rec.Body.Len() != len(frame) {
+		t.Fatal("image answer truncated")
+	}
+	live = false
+	rec := call()
+	if rec.Code != 401 || rec.Body.Len() != 0 || rec.Header().Get("WWW-Authenticate") != `Bearer resource_metadata="https://test.example.ts.net/.well-known/oauth-protected-resource/mcp"` {
+		t.Fatal("ended grant must return the sign-in challenge only")
+	}
+}

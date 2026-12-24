@@ -188,6 +188,19 @@ class FakeApi extends ControlApi {
   }
 }
 
+class RefusingApi extends FakeApi {
+  @override
+  Future<void> approvePairing(String id) async =>
+      throw PlatformException(code: 'denied');
+}
+
+/// Wide screens show the app list beside the first step; narrow ones open it with a button.
+Future<void> openApps(WidgetTester tester) async {
+  if (find.text('앱 선택 및 보호').evaluate().isNotEmpty) {
+    await tapText(tester, '앱 선택 및 보호');
+  }
+}
+
 Future<void> tapText(WidgetTester tester, String text) async {
   final item = find.text(text).hitTestable();
   if (item.evaluate().isEmpty) await tester.ensureVisible(find.text(text).last);
@@ -281,7 +294,13 @@ void main() {
     await tester.pumpAndSettle();
     await tapText(tester, '앱 실행 전용 · 무선');
     expect(starts, isEmpty);
-    await tester.enterText(find.byType(TextField), 'home');
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      'home',
+    );
     await tester.pumpAndSettle();
     expect(find.text('Reader'), findsNothing);
     await tapText(tester, 'Example Launcher');
@@ -296,8 +315,8 @@ void main() {
     await tester.pumpWidget(CoredoitApp(api: api));
     await tester.pumpAndSettle();
     expect(find.text('어떤 앱을 맡길까요?'), findsOneWidget);
-    expect(find.text('Coredoit Fixture'), findsNothing);
-    await tapText(tester, '앱 선택 및 보호');
+    expect(find.textContaining('시작'), findsNothing);
+    await openApps(tester);
     await tapText(tester, '테스트 노트');
     await tapText(tester, '읽기 전용으로 시작');
     expect(api.control, isFalse);
@@ -421,6 +440,172 @@ void main() {
     );
   });
 
+  testWidgets('mode cards are exclusive and autonomous includes images', (
+    tester,
+  ) async {
+    final api = FakeApi()..networkState = 'idle';
+    const channel = MethodChannel('coredoit/local');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final starts = <Map>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'recent') return 'org.example.notes';
+      if (call.method == 'start') {
+        starts.add(call.arguments as Map);
+        api.active = true;
+        api.target = 'org.example.notes';
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    await tapText(tester, '최근 앱 · 테스트 노트');
+    await tapText(tester, '탐색과 동작 요청');
+    await tapText(tester, '확인 없이 실행 (자율 모드)');
+    expect(find.text('자율 모드에는 화면 이미지 공유가 포함됩니다.'), findsOneWidget);
+    expect(find.text('화면 이미지 공유'), findsNothing);
+    expect(find.text('결제·전송·삭제가 가능한 앱에는 쓰지 마세요.'), findsOneWidget);
+    await tapText(tester, '읽기 전용');
+    expect(find.text('화면 이미지 공유'), findsOneWidget);
+    expect(find.text('USB 연결로 시작'), findsNothing);
+    await tapText(tester, '이 설정으로 사설망 시작');
+    expect(starts.single['control'], isFalse);
+    expect(starts.single['features'], ['IMAGE']);
+  });
+
+  testWidgets('connection setup copies the bridge command for this session', (
+    tester,
+  ) async {
+    final api = FakeApi()
+      ..networkState = 'connected'
+      ..active = true
+      ..control = true
+      ..target = 'org.example.notes';
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'AI 연결 설정 복사');
+    expect(copied, contains('python3 <Coredoit 폴더>/tool/setup_mac.py'));
+    expect(copied, isNot(contains('org.example.notes')));
+    expect(find.text('컴퓨터에서 실행할 명령을 복사했습니다.'), findsOneWidget);
+  });
+
+  testWidgets('app picker lists recently picked apps first', (tester) async {
+    final api = FakeApi();
+    const channel = MethodChannel('coredoit/local');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'recent') return 'org.example.notes';
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    await openApps(tester);
+    expect(find.text('최근 선택'), findsOneWidget);
+    // The recent app moves above the alphabetically first one.
+    expect(
+      tester.getTopLeft(find.text('테스트 노트')).dy,
+      lessThan(tester.getTopLeft(find.text('Coredoit Fixture')).dy),
+    );
+    await tester.enterText(find.byType(TextField), 'fixture');
+    await tester.pumpAndSettle();
+    expect(find.text('최근 선택'), findsNothing);
+  });
+
+  testWidgets('first run checklist shows what is ready', (tester) async {
+    final api = FakeApi()
+      ..connected = false
+      ..networkState = 'idle';
+    const channel = MethodChannel('coredoit/local');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'notificationsEnabled') return false;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    expect(find.text('1. 접근성 서비스 켜기 · 아래 ‘접근성 설정 열기’'), findsOneWidget);
+    expect(find.text('2. 알림 허용 · 연결 번호와 세션 알림을 받습니다'), findsOneWidget);
+    // An idle private network is not a sign-in, so nothing is ready yet.
+    expect(find.byIcon(Icons.check_circle), findsNothing);
+    api.networkState = 'connected';
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check_circle), findsOneWidget);
+  });
+
+  testWidgets(
+    'turned off notifications are pointed out with a way to fix them',
+    (tester) async {
+      final api = FakeApi();
+      const channel = MethodChannel('coredoit/local');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        if (call.method == 'notificationsEnabled') return false;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(CoredoitApp(api: api));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('알림이 꺼져 있어 연결 번호 알림과 세션 진행 알림을 받을 수 없습니다.'),
+        findsOneWidget,
+      );
+      await tapText(tester, '알림 설정 열기');
+      expect(calls, contains('openNotificationSettings'));
+    },
+  );
+
+  testWidgets('the screen in use is always named', (tester) async {
+    final api = FakeApi();
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    expect(find.text('지금 보는 화면: 간편 화면'), findsOneWidget);
+    await tapText(tester, '고급 설정 열기');
+    expect(find.text('지금 보는 화면: 고급 설정'), findsOneWidget);
+    await tapText(tester, '간편 화면으로 돌아가기');
+    expect(find.text('지금 보는 화면: 간편 화면'), findsOneWidget);
+  });
+
+  testWidgets('a failed private start says what to check next', (tester) async {
+    final api = FakeApi()..networkState = 'idle';
+    const channel = MethodChannel('coredoit/local');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'recent') return 'org.example.notes';
+      if (call.method == 'start') {
+        throw PlatformException(code: 'private_failed');
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    await tapText(tester, '최근 앱 · 테스트 노트');
+    await tapText(tester, '확인 없이 실행 (자율 모드)');
+    await tapText(tester, '자율 모드로 시작 (사설망)');
+    expect(
+      find.text(
+        '사설망을 시작하지 못해 세션을 멈췄습니다. 고급 설정에서 Tailscale 로그인 상태와 와이파이·모바일 데이터 연결을 확인한 뒤 다시 시작하세요.',
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('last settings start the same session in one tap', (
     tester,
   ) async {
@@ -449,7 +634,7 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(CoredoitApp(api: api));
     await tester.pumpAndSettle();
-    expect(find.text('테스트 노트 · 자율 모드 · 텍스트 확장 · 사설망'), findsOneWidget);
+    expect(find.text('테스트 노트 · 자율 모드 · 텍스트 확장 · 사설망 · 10분'), findsOneWidget);
     await tapText(tester, '지난 설정으로 시작');
     expect(starts.single, {
       'target': 'org.example.notes',
@@ -457,6 +642,7 @@ void main() {
       'apps': <String>[],
       'private': true,
       'control': true,
+      'minutes': 10,
     });
   });
 
@@ -511,7 +697,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('○ AI 연결 대기 중'), findsOneWidget);
       expect(find.text('1. 컴퓨터의 AI에게 “안드로이드에 연결해줘”라고 요청하세요.'), findsOneWidget);
-      expect(find.text('남은 시간 6분 40초 · 화면을 끄면 바로 종료됩니다.'), findsOneWidget);
+      expect(
+        find.text('남은 시간 6분 40초 · 그동안 화면이 꺼지지 않습니다. 전원 버튼을 누르면 바로 종료됩니다.'),
+        findsOneWidget,
+      );
       // Permission details stay folded until asked for.
       expect(find.text('전체 화면 제어 허용 · 동작이 즉시 실행됩니다.'), findsNothing);
       await tapText(tester, '권한 자세히');
@@ -523,6 +712,70 @@ void main() {
       expect(find.text('○ AI 연결 대기 중'), findsNothing);
     },
   );
+
+  testWidgets('the ended card says why, what next, and leaves when told', (
+    tester,
+  ) async {
+    final api = FakeApi();
+    const channel = MethodChannel('coredoit/local');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final now = DateTime.now();
+    final at = DateTime(now.year, now.month, now.day, 9, 5);
+    var reason = 'AI', ended = at.millisecondsSinceEpoch;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'sessionInfo') return null;
+      if (api.active) return {'remainingMs': 400000, 'aiConnected': false};
+      return {
+        'endReason': reason,
+        'endLabel': '테스트 노트',
+        'endMinutes': 10,
+        'endedAt': ended,
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pumpAndSettle();
+    expect(find.text('지난 세션 종료: AI가 세션을 끝냈습니다'), findsOneWidget);
+    expect(find.text('테스트 노트 · 09:05\n작업 결과는 AI의 답변에서 확인하세요.'), findsOneWidget);
+    for (final (code, title) in const [
+      ('USER', '직접 중지했습니다'),
+      ('EXPIRED', '정해진 시간 10분이 지났습니다'),
+      ('SCREEN_OFF', '화면이 꺼졌습니다'),
+      ('LOCKED', '화면이 잠겼습니다'),
+      ('ACCESSIBILITY', '접근성 서비스가 꺼졌습니다'),
+      ('APP_CHANGED', '선택한 앱이 바뀌었습니다'),
+      ('NETWORK', '사설망 연결이 끊겼습니다'),
+      ('INTERRUPTED', '앱 전환이나 연결을 확인하지 못했습니다'),
+    ]) {
+      reason = code;
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.text('지난 세션 종료: $title'), findsOneWidget);
+    }
+    // An unknown reason shows nothing rather than a guess.
+    reason = 'SOMETHING';
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('지난 세션 종료'), findsNothing);
+    reason = 'USER';
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('닫기'));
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('지난 세션 종료'), findsNothing);
+    // A running session never shows it; the next ending does.
+    api.active = true;
+    api.target = 'org.example.notes';
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('지난 세션 종료'), findsNothing);
+    api.active = false;
+    ended += 60000;
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('지난 세션 종료: 직접 중지했습니다'), findsOneWidget);
+  });
 
   testWidgets('autonomous mode without a private network starts locally', (
     tester,
@@ -621,7 +874,7 @@ void main() {
     final api = FakeApi()..networkState = 'idle';
     await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
     await tester.pumpAndSettle();
-    await tapText(tester, '앱 선택 및 보호');
+    await openApps(tester);
     await tapText(tester, 'Coredoit Fixture');
     await tapText(tester, '무선 연결 대기 · 30분');
     expect(find.text('무선 대기 시작'), findsOneWidget);
@@ -907,6 +1160,205 @@ void main() {
     },
   );
 
+  testWidgets(
+    'autonomous publication has its own button, warning and session check',
+    (tester) async {
+      final api = FakeApi()
+        ..networkState = 'idle'
+        ..active = true
+        ..control = true;
+      const channel = MethodChannel('coredoit/local');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <String>[];
+      var features = <String>['BROWSE'];
+      var clientControl = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'features':
+            return features;
+          case 'sessionInfo':
+            return {'remainingMs': 60000, 'clientControl': clientControl};
+          case 'publishControl':
+            calls.add(call.method);
+            api.networkState = 'connected';
+            api.funnel = true;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      const button = 'ChatGPT·Claude에 자율 모드 허용';
+
+      // Control without images is not an autonomous session: nothing to publish.
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
+      await tester.pumpAndSettle();
+      expect(find.text(button), findsNothing);
+      expect(find.text('외부 AI 연결'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+
+      features = ['BROWSE', 'IMAGE', 'SWITCH'];
+      await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
+      await tester.pumpAndSettle();
+      expect(find.text('외부 AI 연결'), findsNothing);
+      await tapText(tester, button);
+      expect(find.textContaining('동작마다 기기에서 묻지 않습니다'), findsOneWidget);
+      await tapText(tester, '취소');
+      expect(calls, isEmpty);
+
+      // The session changed while the warning was open: nothing is published.
+      await tapText(tester, button);
+      api.control = false;
+      await tester.pump(const Duration(seconds: 3));
+      await tapText(tester, '확인 없이 조작하도록 공개');
+      expect(calls, isEmpty);
+      expect(api.funnel, isFalse);
+
+      api.control = true;
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      await tapText(tester, button);
+      await tapText(tester, '확인 없이 조작하도록 공개');
+      expect(calls, ['publishControl']);
+      expect(find.text('인터넷 공개 · 자율 모드 허용'), findsOneWidget);
+
+      // A code can be issued and stays visible while the session has control.
+      await tapText(tester, '페어링 코드 발급');
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.text('012345'), findsOneWidget);
+
+      // A reading client shows no control wording; a control client no per-action switch.
+      api.clientName = 'Test Agent';
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.text('인터넷 공개 · 확인 없이 조작 중'), findsNothing);
+      expect(find.text('클릭·입력 요청 허용'), findsOneWidget);
+      clientControl = true;
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.text('인터넷 공개 · 확인 없이 조작 중'), findsOneWidget);
+      expect(find.text('클릭·입력 요청 허용'), findsNothing);
+    },
+  );
+
+  testWidgets('refusing in the native warning is never shown as approved', (
+    tester,
+  ) async {
+    final api = RefusingApi()
+      ..active = true
+      ..networkState = 'connected'
+      ..funnel = true
+      ..pendingId = 'first';
+    await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
+    await tester.pumpAndSettle();
+    await tapText(tester, '표시된 권한 승인');
+    expect(find.text('연결 요청을 거부했습니다.'), findsOneWidget);
+    expect(find.text('표시된 권한을 승인했습니다.'), findsNothing);
+  });
+
+  testWidgets('remembered computers are listed and deleted only on request', (
+    tester,
+  ) async {
+    final api = FakeApi()..networkState = 'idle';
+    const channel = MethodChannel('coredoit/local');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final used = DateTime(2026, 12, 20, 9).millisecondsSinceEpoch;
+    final computers = [
+      {
+        'id': 'a',
+        'name': 'mac-mini',
+        'created': used,
+        'used': used,
+        'expired': false,
+      },
+      {
+        'id': 'b',
+        'name': 'old-mac',
+        'created': used,
+        'used': used,
+        'expired': true,
+      },
+    ];
+    final removed = <String>[];
+    var fail = false;
+    var changes = 0;
+    String? remembered = 'mac-mini';
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'trustedComputers') return computers;
+      if (call.method == 'sessionInfo' && api.active) {
+        return {
+          'remainingMs': 500000,
+          'aiConnected': true,
+          'trustedChanges': changes,
+          'remembered': ?remembered,
+        };
+      }
+      if (call.method == 'forgetComputer') {
+        if (fail) throw PlatformException(code: 'failed');
+        final id = (call.arguments as Map)['id'] as String;
+        removed.add(id);
+        computers.removeWhere((c) => c['id'] == id);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
+    await tester.pumpAndSettle();
+    expect(find.text('기억한 컴퓨터'), findsOneWidget);
+    expect(find.text('마지막 사용 2026년 12월 20일'), findsOneWidget);
+    expect(find.text('기간이 끝나 다시 번호를 확인해야 합니다.'), findsOneWidget);
+    Future<void> press(String name) async {
+      await tester.ensureVisible(find.byTooltip('$name 지우기'));
+      await tester.tap(find.byTooltip('$name 지우기'));
+      await tester.pumpAndSettle();
+    }
+
+    await press('mac-mini');
+    await tapText(tester, '취소');
+    expect(removed, isEmpty);
+    fail = true;
+    await press('mac-mini');
+    await tapText(tester, '지우기');
+    expect(find.text('지우지 못했습니다. 다시 시도하세요.'), findsOneWidget);
+    expect(find.text('mac-mini'), findsOneWidget);
+    fail = false;
+    await press('mac-mini');
+    await tapText(tester, '지우기');
+    expect(removed, ['a']);
+    expect(find.text('mac-mini'), findsNothing);
+    expect(find.text('old-mac'), findsOneWidget);
+    // A session opened without a number says which computer it was.
+    api
+      ..active = true
+      ..networkState = 'connected';
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(CoredoitApp(api: api));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('● 기억한 컴퓨터 mac-mini 연결됨 · 번호 확인 없이 연결했습니다.'),
+      findsOneWidget,
+    );
+    // A computer remembered during the session appears without leaving the screen,
+    // and one approved by number is not described as connected without it.
+    remembered = null;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
+    await tester.pumpAndSettle();
+    expect(find.text('new-mac'), findsNothing);
+    computers.add({
+      'id': 'c',
+      'name': 'new-mac',
+      'created': used,
+      'used': used,
+      'expired': false,
+    });
+    changes++;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.text('new-mac'), findsOneWidget);
+    expect(find.textContaining('번호 확인 없이 연결했습니다'), findsNothing);
+  });
+
   testWidgets('pairing requires a decision for each request', (tester) async {
     final api = FakeApi()
       ..active = true
@@ -1039,6 +1491,7 @@ void main() {
     final initialPosition = tester.getCenter(stop);
     expect(find.text('아직 도구 호출이 없습니다.'), findsOneWidget);
     api.events = [
+      '12:30:17 android_click_sequence 성공',
       '12:30:16 android_frame 성공',
       '12:30:15 android_screen 성공',
       '12:30:14 android_click 거부',
@@ -1052,6 +1505,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('12:30:13 android_type 실패'));
     await tester.pumpAndSettle();
+    expect(find.text('12:30:17 android_click_sequence 성공'), findsOneWidget);
     expect(find.text('12:30:16 android_frame 성공'), findsOneWidget);
     expect(find.text('12:30:15 android_screen 성공'), findsOneWidget);
     expect(find.text('12:30:14 android_click 거부'), findsOneWidget);
@@ -1086,7 +1540,7 @@ void main() {
       final api = FakeApi();
       await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
-      await tapText(tester, '앱 선택 및 보호');
+      await openApps(tester);
       await tester.enterText(find.byType(TextField), 'org.example.notes');
       await tester.pumpAndSettle();
       await tapText(tester, '테스트 노트');
@@ -1115,7 +1569,7 @@ void main() {
       final api = FakeApi();
       await tester.pumpWidget(CoredoitApp(api: api, initialAdvanced: true));
       await tester.pumpAndSettle();
-      await tapText(tester, '앱 선택 및 보호');
+      await openApps(tester);
       expect(find.text('시스템 보호'), findsOneWidget);
       await tester.enterText(find.byType(TextField), '노트');
       await tester.pumpAndSettle();

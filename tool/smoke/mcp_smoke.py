@@ -1,10 +1,15 @@
 """Run after adb forward tcp:8787 tcp:8787. Default checks tools and reads the
 authorized foreground app without making inputs. Use --fixture only for an active test."""
 import argparse
+import contextlib
+import copy
+import errno
 import getpass
 import http.client
 import json
 import re
+import select
+import socket
 import ssl
 import sys
 import time
@@ -14,6 +19,21 @@ FIXTURE_PACKAGE = "com.coredoit.fixture"
 TOOLS = ("status", "list_apps", "open_app", "home", "back", "find", "screen",
          "wait", "type", "click", "scroll", "long_click", "swipe")
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
+# Tools that only look. Asking twice does no harm, unlike anything that may act on the device.
+READ_NAMES = {"android_status", "android_list_apps", "android_find", "android_screen", "android_wait",
+              "android_observe", "android_text_read"}
+# A private connection stays open between requests, so each one costs one round trip instead of three. The device
+# closes it after 30 idle seconds; it is used again only well before that, and for an action only right after an
+# answer, because an action lost on a dead connection may or may not have run.
+KEEP_IDLE, ACT_IDLE = 20, 5
+UNANSWERED = 10  # seconds a look may stay unacknowledged by the network before its connection counts as lost
+
+
+def device_clock():
+    """Seconds that also pass while this computer sleeps, as they do for the device's own deadlines."""
+    if not hasattr(time, "clock_gettime"):
+        return time.monotonic()
+    return time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
 
 
 def messages(response):
@@ -35,6 +55,19 @@ def messages(response):
         raise ValueError(f"Unexpected response type {mime!r}")
 
 
+# This computer has no way to the device right now, e.g. while it changes networks.
+NO_ROUTE = {errno.EHOSTUNREACH, errno.ENETUNREACH, errno.ENETDOWN, errno.EHOSTDOWN, errno.EADDRNOTAVAIL}
+
+
+def no_route(fault):
+    """A certificate that fails its check is an OSError too, and never a lost network."""
+    return not isinstance(fault, ssl.SSLError) and fault.errno in NO_ROUTE
+
+
+class NotSent(ConnectionAbortedError):
+    """The request never left this computer, so nothing can have run on the device."""
+
+
 class ToolError(ValueError):
     def __init__(self, action, code):
         self.code = code
@@ -45,6 +78,9 @@ class Client:
     def __init__(self, port, tailnet=None):
         self.host = None
         self.check_peer = None
+        self.spare = None  # (connection, when its last answer arrived)
+        self.limit = None  # when whoever asked stops waiting, on time.monotonic()
+        self.working = None  # the id of the tool call the device is working on
         if tailnet is not None:
             match = re.fullmatch(r"https://([a-z0-9-]{1,63}\.[a-z0-9-]{1,63}\.ts\.net)/mcp", tailnet)
             if not match:
@@ -60,24 +96,101 @@ class Client:
         if self.host:
             del self.headers["Origin"]
 
+    def close(self):
+        if self.spare is not None:
+            self.spare[0].close()
+            self.spare = None
+
+    def kept(self, idle):
+        """The open connection, if it was used within [idle] seconds and the device has not closed it."""
+        if self.spare is None:
+            return None
+        conn, last = self.spare
+        # Anything to read before a request was sent is the end of the connection.
+        if device_clock() - last < idle and not select.select([conn.sock], [], [], 0)[0]:
+            self.spare = None
+            return conn
+        self.close()
+
+    def cancel(self):
+        """Ask the device to stop its current call, on a connection of its own. What already ran is not undone."""
+        ident = self.working
+        if ident is None:
+            return
+        other = copy.copy(self)
+        other.headers, other.spare, other.limit = dict(self.headers), None, None
+        with contextlib.suppress(Exception):
+            other.request("notifications/cancelled", {"requestId": ident})
+        other.close()
+
     def request(self, method, params, request_id=None):
+        self.working = request_id if method == "tools/call" else None
+        try:
+            return self.ask(method, params, request_id)
+        finally:
+            self.working = None
+
+    def ask(self, method, params, request_id):
+        tool = params.get("name") if method == "tools/call" else None
+        look = tool in READ_NAMES or method == "tools/list"
+        conn = self.kept(ACT_IDLE if tool and not look else KEEP_IDLE)
+        if conn is not None:
+            try:
+                return self.exchange(conn, method, params, request_id, look)
+            except ConnectionError:
+                # Only a look is asked again. An action may have run: its result stays unknown.
+                if not look:
+                    raise
+        return self.exchange(None, method, params, request_id, look)
+
+    def exchange(self, conn, method, params, request_id, look):
+        kept = conn is not None
         if self.check_peer is not None:
-            self.check_peer()
+            try:
+                # An open connection already ends at the approved device; its certificate was checked.
+                self.check_peer(kept=True) if kept else self.check_peer()
+            except ConnectionAbortedError as offline:
+                raise NotSent(str(offline)) from None
+            except BaseException:
+                if kept:
+                    conn.close()
+                raise
         payload = {"jsonrpc": "2.0", "method": method, "params": params}
         if request_id is not None:
             payload["id"] = request_id
         tool = params.get("name") if method == "tools/call" else None
-        reviewed = tool in {"android_frame", "android_tap", "android_long_press", "android_swipe_at",
-                            "android_drag", "android_scroll_at", "android_text_select", "android_text_copy"}
-        if self.host:
-            conn = http.client.HTTPSConnection(self.host, 443, timeout=80 if reviewed else 30, context=ssl.create_default_context())
-        else:
-            batch = method == "tools/call" and params.get("name") == "android_collect_next"
-            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=80 if reviewed else 25 if batch else 10)
+        # The owner may be asked on the device first, for up to 45 seconds.
+        reviewed = tool in {"android_frame", "android_gesture", "android_text_select", "android_text_copy"}
+        # android_screen waits up to 20 seconds while the owner holds the session.
+        batch = tool in {"android_collect_next", "android_click_sequence", "android_switch_app", "android_screen"}
+        budget = 55 if reviewed else 30 if self.host else 25 if batch else 10
+        keep = False
         try:
+            if not kept:
+                # A short, separate limit: failing here is known to have sent nothing.
+                if self.host:
+                    conn = http.client.HTTPSConnection(self.host, 443, timeout=10, context=ssl.create_default_context())
+                else:
+                    conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+                conn.auto_open = 0
+                try:
+                    conn.connect()
+                except OSError as unreachable:
+                    if not (isinstance(unreachable, (TimeoutError, socket.timeout, ConnectionError, socket.gaierror, ssl.SSLEOFError))
+                            or no_route(unreachable)):
+                        raise
+                    raise NotSent(type(unreachable).__name__) from None
+            if self.limit is not None:
+                budget = max(1, min(budget, self.limit - time.monotonic()))
+            conn.sock.settimeout(budget)
+            if self.host and sys.platform == "darwin":
+                # TCP_RXT_CONNDROPTIME; 0 is the system's own, much longer limit. Does not limit how long the answer takes.
+                conn.sock.setsockopt(socket.IPPROTO_TCP, 0x80, UNANSWERED if look else 0)
             conn.request("POST", "/mcp", json.dumps(payload), self.headers)
             with conn.getresponse() as response:
                 if request_id is None and response.status == 202:
+                    response.read()
+                    keep = bool(self.host) and response.isclosed()
                     return
                 if response.status != 200 or request_id is None:
                     raise ValueError(f"{method}: unexpected HTTP {response.status}")
@@ -91,10 +204,22 @@ class Client:
                             error = msg.get("error") if isinstance(msg.get("error"), dict) else {}
                             raise ValueError(f"{method}: invalid or failed RPC "
                                              f"code={error.get('code')} {str(error.get('message'))[:160]}")
+                        # Read to its end; an event stream may still be open, and then the connection is not used again.
+                        keep = bool(self.host) and response.isclosed()
                         return msg["result"]
                 raise ValueError(f"{method}: missing response for id {request_id}")
+        except (http.client.IncompleteRead, ssl.SSLEOFError):
+            # Sent, but the answer broke off: what happened on the device is not known.
+            raise ConnectionResetError("Answer broke off") from None
+        except OSError as lost:
+            if no_route(lost):
+                raise ConnectionResetError("Network lost after sending") from None
+            raise
         finally:
-            conn.close()
+            if keep and self.host and conn.sock is not None:
+                self.spare = conn, device_clock()
+            elif conn is not None:
+                conn.close()
 
     def run(self, fixture=False, rounds=1):
         init = self.request("initialize", {

@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'control.g.dart';
+import 'local_features.dart';
 import 'panel.dart';
+import 'trusted_panel.dart';
 
 class NetworkPanel extends StatefulWidget {
   const NetworkPanel({
@@ -13,6 +15,10 @@ class NetworkPanel extends StatefulWidget {
     required this.api,
     required this.status,
     required this.disabled,
+    this.clientControl = false,
+    this.longSession = false,
+    this.trustedChanges,
+    this.previousWay = true,
     required this.refresh,
     required this.hideToken,
   });
@@ -21,6 +27,18 @@ class NetworkPanel extends StatefulWidget {
   final ControlApi api;
   final ControlStatus status;
   final bool disabled;
+
+  /// The connected service holds full control without prompts (sessionInfo).
+  final bool clientControl;
+
+  /// Longer than ten minutes: the internet path is not offered.
+  final bool longSession;
+
+  /// Changes when a computer was remembered or connected during this session (sessionInfo).
+  final Object? trustedChanges;
+
+  /// Otherwise computers connect without this panel, and it serves only internet services.
+  final bool previousWay;
   final Future<void> Function() refresh;
   final VoidCallback hideToken;
 
@@ -53,7 +71,6 @@ class _NetworkPanelState extends State<NetworkPanel> {
     final status = widget.status;
     if (widget.disabled ||
         !status.active ||
-        status.control ||
         status.funnel != true ||
         status.pendingId != null ||
         status.actionId != null ||
@@ -77,7 +94,11 @@ class _NetworkPanelState extends State<NetworkPanel> {
     });
   }
 
-  Future<void> _run(Future<void> Function() action, {String? success}) async {
+  Future<void> _run(
+    Future<void> Function() action, {
+    String? success,
+    String failure = '요청을 완료하지 못했습니다. 연결 상태를 확인하세요.',
+  }) async {
     if (_busy || widget.disabled) return;
     widget.hideToken();
     setState(() {
@@ -88,22 +109,32 @@ class _NetworkPanelState extends State<NetworkPanel> {
     try {
       await action();
       _notice = success;
-    } on PlatformException {
-      _notice = '요청을 완료하지 못했습니다. 연결 상태를 확인하세요.';
+    } on PlatformException catch (error) {
+      _notice = error.code == 'denied' ? '연결 요청을 거부했습니다.' : failure;
     } finally {
       if (mounted) await widget.refresh();
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _confirm({required bool connect, bool public = false}) async {
+  // Autonomous sessions may be published only through their own button and warning.
+  bool get _autonomous =>
+      widget.status.control && widget.features.contains('IMAGE');
+
+  Future<void> _confirm({
+    required bool connect,
+    bool public = false,
+    bool control = false,
+  }) async {
     widget.hideToken();
     final status = widget.status;
     final approved = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(
-          public
+          control
+              ? '확인 없이 조작하도록 인터넷에 공개할까요?'
+              : public
               ? '인터넷에 주소를 공개할까요?'
               : connect
               ? 'Tailnet에 연결할까요?'
@@ -111,13 +142,15 @@ class _NetworkPanelState extends State<NetworkPanel> {
         ),
         scrollable: true,
         content: Text(
-          (connect && widget.features.contains('IMAGE')
+          (connect && !status.control && widget.features.contains('IMAGE')
                   ? '선택한 화면 이미지는 매번 미리보기 승인 후 전송됩니다.\n\n'
                   : '') +
-              (public
+              (control
+                  ? '승인한 AI 서비스가 선택한 앱에서 클릭·입력·위치 동작을 바로 실행하고 화면 이미지를 받습니다. 동작마다 기기에서 묻지 않습니다. 메시지 전송·구매·삭제가 실제로 일어날 수 있습니다.\n\n인터넷 누구나 인증 페이지를 열 수 있지만, 이 기기의 코드와 승인 없이는 연결되지 않습니다. ChatGPT와 Claude만 이 권한을 받을 수 있습니다.\n\n이번 세션에만 적용되며 최대 10분입니다. 연결 해제나 세션 중지를 누르면 바로 끝납니다. 클립보드 덮어쓰기는 계속 확인합니다.'
+                  : public
                   ? '인터넷 누구나 인증 페이지를 열 수 있습니다. 직접 요청한 AI 서비스만 승인하세요. 승인된 서비스는 선택한 앱의 화면과 개인정보를 읽을 수 있습니다.\n\n처음에는 읽기만 허용합니다. 연결 해제 시 접근 권한을 회수합니다.'
                   : connect
-                  ? '같은 Tailnet에서 이 주소에 접근할 수 있고 세션 토큰을 가진 사용자는 선택한 앱의 화면 정보를 읽을 수 있습니다. ${status.control
+                  ? '같은 사설망(Tailscale)에서 이 주소에 접근할 수 있고 세션 토큰을 가진 사용자는 선택한 앱의 화면 정보를 읽을 수 있습니다. ${status.control
                         ? '클릭과 입력 등 화면 제어도 가능합니다.'
                         : widget.features.contains('BROWSE')
                         ? '스크롤과 선택 앱 전환은 바로 실행하고 클릭·입력은 따로 승인합니다.'
@@ -132,7 +165,9 @@ class _NetworkPanelState extends State<NetworkPanel> {
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
             child: Text(
-              public
+              control
+                  ? '확인 없이 조작하도록 공개'
+                  : public
                   ? '읽기 전용으로 공개'
                   : connect
                   ? '이번 세션 연결'
@@ -149,8 +184,14 @@ class _NetworkPanelState extends State<NetworkPanel> {
       if (latest.target != status.target || latest.control != status.control) {
         return;
       }
-      if (public && latest.control) return;
-      await _run(public ? widget.api.connectFunnel : widget.api.connectNetwork);
+      if (public && latest.control != control) return;
+      await _run(
+        control
+            ? () => localChannel.invokeMethod<void>('publishControl')
+            : public
+            ? widget.api.connectFunnel
+            : widget.api.connectNetwork,
+      );
     } else {
       await _run(
         widget.api.forgetNetwork,
@@ -221,7 +262,6 @@ class _NetworkPanelState extends State<NetworkPanel> {
     }
     final current = widget.status;
     if (!current.active ||
-        current.control ||
         current.funnel != true ||
         current.networkState != 'connected' ||
         current.clientName == null ||
@@ -241,7 +281,7 @@ class _NetworkPanelState extends State<NetworkPanel> {
     final active = widget.status.active;
     final disabled = _busy || widget.disabled;
     final (title, color) = switch (state) {
-      'idle' => ('연결 안 됨', muted),
+      'idle' => (widget.previousWay ? '연결 안 됨' : '공개 안 함', muted),
       'starting' => ('연결 중', accent),
       'verifying' => ('인증서 확인 중', accent),
       'setup' => ('최초 승인 필요', accent),
@@ -289,6 +329,16 @@ class _NetworkPanelState extends State<NetworkPanel> {
                 ? '아래 접근성 설정에서 Coredoit Android Use를 켜고 이 화면으로 돌아오세요.'
                 : !active
                 ? 'AI가 볼 앱 하나를 선택하고 화면 제어를 끈 상태로 세션을 시작하세요.'
+                : !widget.previousWay
+                ? (widget.longSession
+                      ? '인터넷 공개는 10분 세션에서만 쓸 수 있습니다. 저장한 컴퓨터는 그대로 연결됩니다.'
+                      : widget.features.contains('SWITCH') && !_autonomous
+                      ? '앱을 바꿀 수 있는 세션은 인터넷에 공개할 수 없습니다. 저장한 컴퓨터는 그대로 연결됩니다.'
+                      : '저장한 컴퓨터에는 필요하지 않습니다. ChatGPT나 Claude에서 쓸 주소를 인터넷에 공개할 때만 쓰며, 공개하면 연결된 컴퓨터는 끊깁니다.')
+                : widget.longSession
+                ? '사설망(Tailnet)으로 연결할 수 있습니다. 인터넷 공개는 10분 세션에서만 쓸 수 있습니다.'
+                : _autonomous
+                ? '사설망(Tailnet)으로 연결하거나, ChatGPT·Claude에 자율 모드를 허용해 인터넷에 공개할 수 있습니다.'
                 : widget.status.control || widget.features.contains('SWITCH')
                 ? '제어 세션은 사설망인 Tailnet만 사용할 수 있습니다.'
                 : setup == 'enabled'
@@ -296,13 +346,18 @@ class _NetworkPanelState extends State<NetworkPanel> {
                 : 'ChatGPT나 Claude를 쓰려면 외부 AI 연결을 누르세요. 처음에는 Tailscale 로그인과 외부 연결 승인이 필요할 수 있습니다.',
           ),
         if (state == 'idle' &&
+            !widget.longSession &&
             (!active ||
+                _autonomous ||
                 !widget.status.control && !widget.features.contains('SWITCH')))
           _Preflight(
             state: setup,
             onCheck: disabled || setup == 'checking'
                 ? null
-                : () => _run(widget.api.checkSetup),
+                : () => _run(
+                    widget.api.checkSetup,
+                    failure: '확인하지 못했습니다. ‘밖에서도 쓰기’를 켠 세션이라면 세션을 멈춘 뒤 확인하세요.',
+                  ),
             onOpen: disabled ? null : _openSetup,
           ),
         if (state == 'login')
@@ -360,8 +415,14 @@ class _NetworkPanelState extends State<NetworkPanel> {
         if (address != null)
           Text(
             public
-                ? (remote ? '인터넷 공개 · 건별 승인' : '인터넷 공개 · 읽기 전용')
-                : 'Tailnet 전용',
+                ? (widget.clientControl
+                      ? '인터넷 공개 · 확인 없이 조작 중'
+                      : widget.status.control
+                      ? '인터넷 공개 · 자율 모드 허용'
+                      : remote
+                      ? '인터넷 공개 · 건별 승인'
+                      : '인터넷 공개 · 읽기 전용')
+                : '사설망(Tailscale) 전용',
             style: label(14, color: public ? rose : mint),
           ),
         if (state == 'error')
@@ -371,7 +432,7 @@ class _NetworkPanelState extends State<NetworkPanel> {
             children: [
               Expanded(child: Text(address, style: label(14, mono: true))),
               IconButton(
-                tooltip: public ? 'Funnel 주소 복사' : 'Tailnet 주소 복사',
+                tooltip: public ? 'Funnel 주소 복사' : '사설망 주소 복사',
                 icon: const Icon(Icons.content_copy_rounded, size: 19),
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: address));
@@ -386,12 +447,14 @@ class _NetworkPanelState extends State<NetworkPanel> {
           ),
         if (address != null && !public)
           Text(
-            '같은 Tailnet에서 연결 요청을 보내세요. 두 화면의 6자리 번호가 같을 때만 승인하세요.',
+            '같은 사설망(Tailscale)에 있는 컴퓨터의 AI가 연결을 요청합니다. 두 화면의 6자리 번호가 같을 때만 승인하세요.',
             style: label(13, color: muted),
           ),
-        if (address != null && public && !widget.status.control) ...[
+        if (address != null && public) ...[
           Text(
-            '연결을 해제하면 승인한 클라이언트의 접근 권한도 회수됩니다.',
+            widget.status.control
+                ? '연결을 해제하면 자율 모드 공개와 이번 세션이 함께 끝납니다.'
+                : '연결을 해제하면 승인한 클라이언트의 접근 권한도 회수됩니다.',
             style: label(13, color: muted),
           ),
           const SizedBox(height: 10),
@@ -435,7 +498,7 @@ class _NetworkPanelState extends State<NetworkPanel> {
               ),
             ),
           ],
-          if (client != null)
+          if (client != null && !widget.clientControl)
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text('클릭·입력 요청 허용', style: label(15)),
@@ -574,6 +637,7 @@ class _NetworkPanelState extends State<NetworkPanel> {
             runSpacing: 4,
             children: [
               if (active &&
+                  !widget.longSession &&
                   !widget.status.control &&
                   !widget.features.contains('SWITCH') &&
                   state == 'idle')
@@ -585,7 +649,22 @@ class _NetworkPanelState extends State<NetworkPanel> {
                       ? null
                       : () => _confirm(connect: true, public: true),
                 ),
-              if (active && state == 'idle')
+              if (active &&
+                  !widget.longSession &&
+                  _autonomous &&
+                  state == 'idle')
+                Choice(
+                  'ChatGPT·Claude에 자율 모드 허용',
+                  Icons.public_rounded,
+                  onPressed: disabled
+                      ? null
+                      : () => _confirm(
+                          connect: true,
+                          public: true,
+                          control: true,
+                        ),
+                ),
+              if (active && state == 'idle' && widget.previousWay)
                 Choice(
                   'Tailnet 연결',
                   Icons.link_rounded,
@@ -632,6 +711,11 @@ class _NetworkPanelState extends State<NetworkPanel> {
                       : () => _run(widget.api.disconnectNetwork),
                 ),
             ],
+          ),
+        if (widget.previousWay)
+          TrustedComputers(
+            disabled: disabled,
+            revision: (active, state, widget.trustedChanges),
           ),
       ],
     );

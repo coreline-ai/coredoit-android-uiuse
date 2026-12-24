@@ -11,14 +11,17 @@ import com.coredoit.coredoit_android_use.engine.ControlEngine
 import com.coredoit.coredoit_android_use.engine.contract.*
 import com.coredoit.coredoit_android_use.gesture.*
 import com.coredoit.coredoit_android_use.text.Box
+import com.coredoit.coredoit_android_use.text.putChanges
+import com.coredoit.coredoit_android_use.text.putKeyboard
 import java.security.MessageDigest
-import java.util.UUID
 import kotlinx.serialization.json.*
 
 /** Scoped to one MCP session. Only geometry and fingerprints survive between calls. */
 internal interface VisualPort {
     fun capture(engine: ControlEngine, id: String, crop: Box?): Pair<JsonObject,ByteArray>
-    fun act(engine: ControlEngine, key: String, action: String, args: JsonObject): JsonObject
+    /** [after] receives the screen the gesture led to, if it could be read. */
+    fun act(engine: ControlEngine, key: String, action: String, args: JsonObject,
+            after: (ControlEngine.Settled) -> Unit = {}): JsonObject
 }
 
 internal class VisualSession(private val local: LocalFeatures, private val owner: Any) : VisualPort {
@@ -31,16 +34,13 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
     private val previews = PreviewGrant(SystemClock::elapsedRealtime)
     private val tickets = Once<Pair<Mark,() -> Boolean>>(SystemClock::elapsedRealtime)
 
-    private fun state(engine: ControlEngine, screen: Screen, bitmap: Bitmap, g: Geometry): FrameState {
-        val target = MessageDigest.getInstance("SHA-256")
-        val outside = MessageDigest.getInstance("SHA-256")
+    /** [surroundings] also covers everything outside the crop, which only a repeated preview is compared by. */
+    private fun state(engine: ControlEngine, screen: Screen, bitmap: Bitmap, g: Geometry, surroundings: Boolean): FrameState {
+        val outside = if (surroundings) MessageDigest.getInstance("SHA-256") else null
         val left = g.crop.l - g.area.l
         val right = g.crop.r - g.area.l
         val top = g.crop.t - g.area.t
         val bottom = g.crop.b - g.area.t
-        val x0 = (left-24).coerceAtLeast(0)
-        val x1 = (right+24).coerceAtMost(bitmap.width)
-        val hash = MessageDigest.getInstance("SHA-256")
         var first: Int? = null
         var visible = false
         val line = IntArray(bitmap.width)
@@ -61,31 +61,32 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
                 val base = first
                 visible = line.any { it != base }
             }
+            if (outside == null) continue
             ints.rewind()
             ints.put(line)
             val row = bytes.array()
-            hash.update(row)
-            if (y in top-24 until bottom+24) target.update(row,x0*4,(x1-x0)*4)
             if (y in top until bottom) {
                 outside.update(row,0,left*4)
                 outside.update(row,right*4,row.size-right*4)
             } else outside.update(row)
         }
         if (!visible) throw Refused("blank_frame")
-        // Only text inside an unchanged set of nodes can change under a preview grant.
-        val structure = screen.copy(nodes=screen.nodes.map { node ->
-            if (g.crop.contains(Box.parse(node.bounds))) node.copy(text="",description="") else node
-        })
-        outside.update(engine.stableDigest(structure).toByteArray())
+        if (outside != null) {
+            // Only text and on/off states inside an unchanged set of nodes can change under a preview grant.
+            val structure = screen.copy(nodes=screen.nodes.map { node ->
+                if (Box.of(node)?.let(g.crop::contains) == true) node.copy(text="",description="",checked=null) else node
+            })
+            outside.update(engine.stableDigest(structure).toByteArray())
+        }
         // Paths are left out: a node added elsewhere shifts ids without changing what is at a target.
         val prints = screen.nodes.mapNotNull { node ->
-            runCatching {
-                NodePrint(Box.parse(node.bounds), fingerprint(listOf(node.text, node.description, node.resource,
-                    node.actions.joinToString(","), node.clipped, node.obscured).joinToString("\u0000")))
-            }.getOrNull()
+            Box.of(node)?.let { box ->
+                NodePrint(box, fingerprint(listOf(node.text, node.description, node.resource,
+                    node.actions.joinToString(","), node.clipped, node.obscured, node.checked.orEmpty()).joinToString("\u0000")))
+            }
         }
         return FrameState(screen.windowId,g,engine.stableDigest(screen),
-            target.digest().toList(),hash.digest().toList(),outside.digest().toList(),
+            emptyList(),emptyList(),outside?.digest()?.toList().orEmpty(),
             tiles.toList(),columns,prints)
     }
 
@@ -99,23 +100,26 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
 
     private fun stale(): Nothing = throw Refused("stale_frame")
 
-    private fun <T> checked(engine: ControlEngine, snapshot: Snapshot, crop: Box?, use: (Frame,Mark)->T): T {
+    /** [lost] is reported when [crop] no longer fits, e.g. a keyboard came up over a frame already sent. */
+    private fun <T> checked(engine: ControlEngine, snapshot: Snapshot, crop: Box?,
+                            lost: String = "unsafe_region", surroundings: Boolean = false, use: (Frame,Mark)->T): T {
         val service = ControlService.instance ?: throw Refused("not_ready")
         val ok = { owner == local.actionOwner() && local.engine === engine && ControlService.instance === service }
         val screen = display(service)
-        val frame = WindowCapture.capture(service,snapshot,ok)
+        val frame = WindowCapture.capture(service,snapshot,ok,crop,lost)
         try {
             engine.assertCurrent(snapshot.screen)
             if (!ok() || screen != display(service)) stale()
             val source = frame.bitmap
             val area = Box(frame.left,frame.top,frame.left+source.width,frame.top+source.height)
             val box = crop ?: area
-            if (!area.contains(box)) throw Refused("unsafe_region")
+            if (!area.contains(box)) throw Refused(lost)
             val w = box.r-box.l
             val h = box.b-box.t
             val (jw,jh) = WindowCapture.scaled(w,h)
-            val shape = Geometry(screen.first,screen.second,screen.third,area,box,jw,jh)
-            val mark = Mark(engine,state(engine,snapshot.screen,source,shape))
+            val shape = Geometry(screen.first,screen.second,screen.third,area,box,jw,jh,
+                snapshot.screen.keyboard?.let(Box::parse))
+            val mark = Mark(engine,state(engine,snapshot.screen,source,shape,surroundings))
             val part = Bitmap.createBitmap(source,box.l-area.l,box.t-area.t,w,h)
             try { return use(Frame(snapshot,part,box.l,box.t),mark) }
             finally { if (part !== source) part.recycle() }
@@ -126,13 +130,13 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
         tickets.clear()
         val lease = engine.actionLease()
         val snapshot = engine.consumeForCapture(id)
-        return checked(engine,snapshot,crop) { frame, mark ->
+        return checked(engine,snapshot,crop,surroundings=!local.autonomous()) { frame, mark ->
             val valid = { owner == local.actionOwner() && local.engine === engine && lease() }
             val repeated = previews.consume(engine,mark.state)
             if (!repeated && !local.autonomous()) {
                 val small = crop != null && mark.state.smallRegion()
                 val extra = if (small) " 추가 허용 시 60초 안에 같은 위치의 변경된 내용도 2장까지 전송합니다. 탭은 별도 승인합니다." else ""
-                if (review("선택 영역 이미지 공유",local.active+" · 연결된 AI에 이 사진을 보냅니다."+extra,
+                if (review("선택 영역 이미지 공유",local.activeLabel+" · 연결된 AI에 이 사진을 보냅니다."+extra,
                         frame.bitmap,valid,repeatRegion=small)) {
                     previews.allow(engine,mark.state,lease)
                 }
@@ -140,7 +144,7 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
             if (!valid()) stale()
             val bytes = WindowCapture.jpeg(frame)
             if (!valid()) { bytes.fill(0); stale() }
-            val key = UUID.randomUUID().toString()
+            val key = shortId()
             val expires = SystemClock.elapsedRealtime()+60_000
             tickets.issue(key,mark.copy(until=expires) to { SystemClock.elapsedRealtime() < expires && lease() })
             val g = mark.shape
@@ -155,7 +159,8 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
         }
     }
 
-    override fun act(engine: ControlEngine, key: String, action: String, args: JsonObject): JsonObject {
+    override fun act(engine: ControlEngine, key: String, action: String, args: JsonObject,
+                     after: (ControlEngine.Settled) -> Unit): JsonObject {
         val (mark,frameLease) = tickets.claim(key)
         // A reused frame keeps its original limit; report it as expired, like a first use.
         if (SystemClock.elapsedRealtime() >= mark.until) throw Refused("frame_expired")
@@ -167,19 +172,18 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
             if (rotation != mark.shape.rotation) throw Refused("frame_rotated")
             if (width != mark.shape.width || height != mark.shape.height) throw Refused("frame_geometry_changed")
         }
-        val count = if ("count" in args) args.integer("count") else 1
-        if (count !in 1..2 || count == 2 && action != "tap") throw Refused("invalid_arguments")
-        val motion = action in listOf("drag","swipe_at","scroll_at")
-        val stroke = if (action == "scroll_at") mark.shape.scroll(args) else mark.shape.stroke(args,motion)
+        val motion = action in listOf("drag","swipe","scroll")
+        val stroke = if (action == "scroll") mark.shape.scroll(args) else mark.shape.stroke(args,motion)
         val (x,y,u,v) = stroke
         // Only the pixels this gesture can touch must stay put; structure is checked in full.
         val guard = guardBox(x,y,u,v)
         val (label,duration) = when (action) {
-            "tap" -> (if (count == 2) "두 번 탭" else "한 번 탭") to 65L
+            "tap" -> "한 번 탭" to 65L
+            "double_tap" -> "두 번 탭" to 65L
             "long_press" -> "길게 누르기" to 750L
             "drag" -> "천천히 끌기" to 950L
-            "scroll_at" -> "지정 위치 스크롤" to 350L
-            "swipe_at" -> "쓸어 넘기기" to 280L
+            "scroll" -> "지정 위치 스크롤" to 350L
+            "swipe" -> "쓸어 넘기기" to 280L
             else -> throw Refused("invalid_arguments")
         }
         val lease = engine.actionLease()
@@ -189,7 +193,7 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
         fun fresh() = engine.consumeForCapture(engine.screen().snapshotId)
         // A frame reused in autonomous mode checks only what this gesture can reach against the image.
         val continuing = mark.uses > 0
-        val reviewed = checked(engine,fresh(),mark.shape.crop) { frame,current ->
+        val reviewed = checked(engine,fresh(),mark.shape.crop,"frame_geometry_changed") { frame,current ->
             if (!valid() || current.engine !== mark.engine) ended()
             if (continuing) mark.state.compareContinuation(current.state,guard)
             else mark.state.compare(current.state,afterReview=false,guard=guard)
@@ -205,58 +209,52 @@ internal class VisualSession(private val local: LocalFeatures, private val owner
                     canvas.drawCircle(u.toFloat(),v.toFloat(),10f,paint)
                 }
                 if (!local.autonomous())
-                    review("표시된 위치에 "+label,local.active+" · 대상과 결과를 확인하세요. 전송·삭제·결제라면 거절하세요.",preview,valid)
+                    review("표시된 위치에 "+label,local.activeLabel+" · 대상과 결과를 확인하세요. 전송·삭제·결제라면 거절하세요.",preview,valid)
             } finally { preview.recycle() }
             current.state
         }
         Thread.sleep(250)
         val last = fresh()
-        var deadline = Long.MAX_VALUE
-        fun send() = checked(engine,last,mark.shape.crop) { _,current ->
+        checked(engine,last,mark.shape.crop,"frame_geometry_changed") { _,current ->
             if (!valid() || current.engine !== mark.engine) ended()
             reviewed.compare(current.state,afterReview=true,guard=guard)
             val g = mark.shape
             fun rect(b: Box) = Rect(b.l,b.t,b.r,b.b)
-            dispatchStroke(rect(g.crop),stroke,emptyList(),duration) {
+            dispatchStroke(rect(g.crop),stroke,emptyList(),duration,if (action == "double_tap") 2 else 1) {
                 val service = ControlService.instance ?: stale()
-                WindowCapture.validate(service,last,rect(g.area),valid)
+                WindowCapture.validate(service,last,rect(g.area),g.crop,valid)
                 engine.assertCurrent(last.screen)
                 if (!valid()) ended()
-                if (SystemClock.elapsedRealtime() >= deadline || display(service) != Triple(g.width,g.height,g.rotation)) stale()
+                if (display(service) != Triple(g.width,g.height,g.rotation)) stale()
             }
         }
-        send()
-        // A second tap is a separately revalidated part of the approved pair, never a retry.
-        val partial = if (count == 2) {
-            deadline = SystemClock.elapsedRealtime() + android.view.ViewConfiguration.getDoubleTapTimeout()
-            try { send(); false }
-            catch (e: Refused) { true }
-        } else false
         // Autonomous mode keeps the frame for further gestures within its original 60 seconds.
-        val reusable = FRAME_REUSE > 0 && !partial && mark.uses < FRAME_REUSE && local.autonomous()
+        val reusable = FRAME_REUSE > 0 && mark.uses < FRAME_REUSE && local.autonomous()
         if (reusable) tickets.issue(key,mark.copy(uses=mark.uses+1) to frameLease)
         return buildJsonObject {
-            put("outcome",if (partial) "second_tap_blocked" else "sent")
+            put("outcome","sent")
             if (reusable) put("frameUsesLeft",FRAME_REUSE-mark.uses)
-            put("delivered",if (partial) 1 else count)
-            val next = runCatching {
-                engine.awaitRevision(last.screen.revision,600)
-                engine.screen()
-            }.getOrNull()
+            // The same look as after a click: until two reads agree, also while a page is still sliding in.
+            val settled = engine.observeAfter(last.screen)
+            val next = settled?.snapshot
             if (next != null && valid()) {
+                after(settled)
                 put("snapshotId",next.snapshotId)
                 put("treeChanged",engine.stableDigest(next.screen) != mark.tree)
-                if (local.has(Feature.TEXT) && next.screen.windowId == last.screen.windowId && !next.screen.truncated) {
+                if (settled.windowChanged) put("windowChanged", true)
+                if (settled.nodeIdsMoved) put("nodeIdsMoved", true)
+                putKeyboard(next.screen)
+                val comparable = !settled.windowChanged && !next.screen.truncated
+                if (local.has(Feature.TEXT) && comparable) {
                     val before = last.screen.nodes.associateBy { it.id }
+                    fun shared(n: Node) = Box.of(n)?.let(mark.shape.crop::contains) == true
                     val changed = next.screen.nodes.filter { n ->
-                        n != before[n.id] && !n.obscured && !n.clipped && n.text.isNotBlank() &&
-                            runCatching { mark.shape.crop.contains(Box.parse(n.bounds)) }.getOrDefault(false)
+                        n != before[n.id] && !n.obscured && !n.clipped && n.text.isNotBlank() && shared(n)
                     }
-                    putJsonArray("changedText") { changed.take(16).forEach { add(it.text) } }
-                    put("moreChanges",changed.size > 16)
+                    val states = changedChecks(last.screen.nodes,next.screen.nodes).filter(::shared)
+                    putChanges(changed.take(16).map { it.text }, states.take(16), changed.size > 16 || states.size > 16)
                 }
             }
-            put("completion","unverified")
         }
     }
 }

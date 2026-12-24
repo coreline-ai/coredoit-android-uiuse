@@ -9,6 +9,7 @@ import android.text.InputType
 import android.view.accessibility.AccessibilityNodeInfo as Info
 import android.view.accessibility.AccessibilityWindowInfo as Window
 import com.coredoit.coredoit_android_use.engine.contract.*
+import com.coredoit.coredoit_android_use.text.Box
 
 internal interface PasteRule {
     val target: String
@@ -20,7 +21,9 @@ class AndroidScreenPort(target: String) : WindowPort(
     target = target,
     available = ControlService.Companion::ready,
     windowsProvider = { ControlService.instance?.windows.orEmpty() },
-)
+) {
+    override fun inFront() = ControlService.instance?.rootInActiveWindow?.packageName?.let { it.toString() == target }
+}
 
 open class WindowPort(
     private val available: () -> Boolean,
@@ -54,14 +57,19 @@ open class WindowPort(
     /** One readable window. Node ids start with the layer index: 0 = focused window. */
     private data class Layer(val id: Int, val bounds: Rect, val masks: List<Rect>)
 
-    private data class Focus(val id: Int, val bounds: Rect, val masks: List<Rect>,
-                             val popups: List<Layer> = emptyList()) {
+    /** [seen] is the part of [bounds] between the system bars at its edges and above a docked keyboard. */
+    private data class Focus(val id: Int, val bounds: Rect, val seen: Rect, val masks: List<Rect>,
+                             val popups: List<Layer> = emptyList(), val keyboard: String? = null,
+                             /** The keyboard is docked, so [seen] ends above it. */ val docked: Boolean = false) {
         fun layer(nodeId: String): Layer {
             val index = nodeId.substringBefore('.').toIntOrNull() ?: throw Refused("stale_snapshot")
             return if (index == 0) Layer(id, bounds, masks)
                    else popups.getOrNull(index - 1) ?: throw Refused("stale_snapshot")
         }
     }
+
+    private fun Rect.box() = Box(left, top, right, bottom)
+    private fun Box.rect() = Rect(l, t, r, b)
 
     private fun owner(window: Window): String? {
         val root = window.root ?: return null
@@ -90,38 +98,14 @@ open class WindowPort(
                 }
             }
             above.sortBy { it.layer }
-            val masks = mutableListOf<Rect>()
-            val navigationTop = windows.filter {
-                it.type == Window.TYPE_SYSTEM && it.layer > app.layer && !it.isActive && !it.isFocused
-            }.map { Rect().also(it::getBoundsInScreen) }.singleOrNull {
-                it.left == area.left && it.right == area.right && it.bottom == area.bottom &&
-                    it.height() in 1..(area.height() / 10)
-            }?.top
-            for (other in windows) {
-                if (other.id == app.id || other.type == Window.TYPE_APPLICATION) continue
-                if (other.isActive || other.isFocused || other.type == Window.TYPE_SPLIT_SCREEN_DIVIDER) {
-                    throw Refused("ambiguous_window")
-                }
-                if (other.layer < app.layer) continue
-                val rect = Rect().also(other::getBoundsInScreen)
-                if (!rect.intersect(area)) continue
-                // Permit only edge system bars and a non-focused, bottom-docked keyboard.
-                val horizontal = rect.width() == area.width() &&
-                    (rect.top == area.top || rect.bottom == area.bottom)
-                val vertical = rect.height() == area.height() &&
-                    (rect.left == area.left || rect.right == area.right)
-                val bar = other.type == Window.TYPE_SYSTEM &&
-                    ((horizontal && rect.height() <= area.height() / 10) ||
-                        (vertical && rect.width() <= area.width() / 10))
-                val handle = other.type == Window.TYPE_SYSTEM && isSideHandle(
-                    area.width(), area.height(), rect.width(), rect.height(),
-                    rect.left == area.left || rect.right == area.right
-                )
-                val ime = other.type == Window.TYPE_INPUT_METHOD &&
-                    isDockedIme(area.width(), area.bottom, rect.width(), rect.bottom, navigationTop)
-                if (!bar && !handle && !ime) throw Refused("obscured_window")
-                masks.add(rect)
-            }
+            val cover = coverOf(area.box(), app.layer, windows.filter {
+                it.id != app.id && it.type != Window.TYPE_APPLICATION
+            }.map {
+                val bounds = Rect().also(it::getBoundsInScreen).box()
+                OtherWindow(it.type, it.layer, it.isActive || it.isFocused, bounds,
+                    if (it.type == Window.TYPE_INPUT_METHOD) touchParts(it, bounds) else listOf(bounds))
+            })
+            val masks = cover.masks.map { it.rect() }
             val popupRects = above.map { window -> Rect().also(window::getBoundsInScreen).apply { intersect(area) } }
             val popups = above.mapIndexed { index, window ->
                 Layer(window.id, popupRects[index], masks + popupRects.drop(index + 1))
@@ -137,7 +121,10 @@ open class WindowPort(
                 }
                 withRoots(roots)
             }
-            return Focus(app.id, area, masks + popupRects, popups)
+            val page = betweenBars(area.box(), cover.masks)
+            val seen = aboveKeyboard(page, cover.keyboard)
+            return Focus(app.id, area, seen.rect(), masks + popupRects, popups,
+                cover.keyboard?.rect()?.flattenToString(), seen != page)
         } finally {
             if (Build.VERSION.SDK_INT < 33) windows.forEach { it.recycle() }
         }
@@ -158,6 +145,16 @@ open class WindowPort(
         }
     }
 
+    private fun checked(info: Info): String? = when {
+        !info.isCheckable -> null
+        Build.VERSION.SDK_INT >= 36 -> when (info.checked) {
+            Info.CHECKED_STATE_TRUE -> "on"
+            Info.CHECKED_STATE_PARTIAL -> "partial"
+            else -> "off"
+        }
+        else -> @Suppress("DEPRECATION") if (info.isChecked) "on" else "off"
+    }
+
     private fun describe(info: Info, id: String, focus: Focus): Node? {
         val layer = focus.layer(id)
         if (info.windowId != layer.id || info.packageName?.toString() != target) {
@@ -165,7 +162,7 @@ open class WindowPort(
         }
         if (!info.isVisibleToUser || sensitive(info)) return null
         val bounds = Rect().also(info::getBoundsInScreen)
-        if (!bounds.intersect(layer.bounds) || layer.masks.any { it.contains(bounds) }) return null
+        if (!bounds.intersect(layer.bounds) || !bounds.intersect(focus.seen) || layer.masks.any { it.contains(bounds) }) return null
         val actions = buildList {
             if (info.isEnabled && layer.masks.none { it.contains(bounds.centerX(), bounds.centerY()) }) {
                 val supported = info.actionList.map { it.id }
@@ -188,7 +185,28 @@ open class WindowPort(
             short(description),
             actions, bounds.flattenToString(), info.viewIdResourceName.orEmpty().take(MAX_TEXT),
             (content?.length ?: 0) > MAX_TEXT || (description?.length ?: 0) > MAX_TEXT,
-            layer.masks.any { Rect.intersects(it, bounds) })
+            layer.masks.any { Rect.intersects(it, bounds) }, checked(info))
+    }
+
+    /**
+     * [info] says something, but all of it is behind the docked keyboard. Told by its place: Android calls
+     * such a row not visible, just like one an app hides.
+     */
+    private fun behindKeyboard(info: Info, focus: Focus): Boolean {
+        val bounds = Rect().also(info::getBoundsInScreen)
+        return bounds.top >= focus.seen.bottom && bounds.intersect(focus.bounds) && says(info, 3)
+    }
+
+    private fun says(info: Info, depth: Int): Boolean {
+        if (!info.text.isNullOrBlank() || !info.contentDescription.isNullOrBlank()) return true
+        if (depth == 0) return false
+        for (index in 0 until minOf(info.childCount, 8)) {
+            val child = info.getChild(index) ?: continue
+            try {
+                if (says(child, depth - 1)) return true
+            } finally { if (Build.VERSION.SDK_INT < 33) child.recycle() }
+        }
+        return false
     }
 
     private fun inspect(expected: Screen?, command: Command?, originalId: String? = null,
@@ -203,9 +221,11 @@ open class WindowPort(
         var visited = 0
         var truncated = false
         var target: Info? = null
-        fun visit(info: Info, id: String, depth: Int) {
+        val behind = mutableListOf<String>()
+        fun visit(info: Info, id: String, depth: Int, list: String?) {
             val node = describe(info, id, focus)
             if (node == null) {
+                if (list != null && list !in behind && focus.docked && behindKeyboard(info, focus)) behind.add(list)
                 if (command?.action == "swipe" && info.isVisibleToUser) {
                     exclusions.add(Rect().also(info::getBoundsInScreen))
                 }
@@ -227,7 +247,7 @@ open class WindowPort(
                 visited++
                 val child = info.getChild(index) ?: continue
                 try {
-                    visit(child, "$id.$index", depth + 1)
+                    visit(child, "$id.$index", depth + 1, if ("scroll" in node.actions) id else list)
                 } finally {
                     if (child !== target && Build.VERSION.SDK_INT < 33) child.recycle()
                 }
@@ -240,9 +260,9 @@ open class WindowPort(
                     break
                 }
                 visited++
-                visit(root, "$index", 0)
+                visit(root, "$index", 0, null)
             }
-            val result = Screen(this.target, focus.id, start, nodes, truncated)
+            val result = Screen(this.target, focus.id, start, nodes, truncated, focus.keyboard, behind)
             if (expected != null && expected != result) throw Refused("stale_snapshot")
             val selected = target
             if (command != null) {
@@ -262,7 +282,8 @@ open class WindowPort(
                 } else if (command.action == "swipe") {
                     if (truncated) throw Refused("unsafe_gesture")
                     val bounds = Rect().also(selected::getBoundsInScreen)
-                    if (!bounds.intersect(focus.layer(command.nodeId).bounds)) throw Refused("unsafe_gesture")
+                    // Only where the user sees it: a list that runs on behind a keyboard has its middle there.
+                    if (!bounds.intersect(focus.layer(command.nodeId).bounds) || !bounds.intersect(focus.seen)) throw Refused("unsafe_gesture")
                     try {
                         dispatchSwipe(bounds, command.value, exclusions) {
                             focus { current ->

@@ -1,5 +1,12 @@
 package com.coredoit.coredoit_android_use.session
 
+/**
+ * The app an approved connection may open: the one named in the prompt. After an app switch that is
+ * another app the user allowed for this full-control session, never one outside it.
+ */
+internal fun opensOnApproval(app: String, selected: String?, control: Boolean, allowed: Set<String>) =
+    app == selected || (control && selected != null && app in allowed)
+
 /** An opt-in, process-local rendezvous. Waiting never authorizes an MCP request. */
 internal class PrivateWindow(val target: String, val control: Boolean, val workflow: Boolean = false,
                              val minutes: Int = if (workflow) 10 else 30,

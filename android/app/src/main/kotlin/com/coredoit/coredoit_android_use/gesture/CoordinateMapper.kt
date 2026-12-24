@@ -8,11 +8,14 @@ import kotlinx.serialization.json.*
 internal fun JsonObject.integer(name: String): Int =
     (get(name) as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: throw Refused("invalid_arguments")
 
+/** [keyboard] is where it was when the image was made; one that appears, moves or hides changes the geometry. */
 internal data class Geometry(val width: Int, val height: Int, val rotation: Int,
-                             val area: Box, val crop: Box, val jpegWidth: Int, val jpegHeight: Int) {
+                             val area: Box, val crop: Box, val jpegWidth: Int, val jpegHeight: Int,
+                             val keyboard: Box? = null) {
     init {
         if (width <= 0 || height <= 0 || rotation !in 0..3 ||
             !Box(0,0,width,height).contains(area) || !area.contains(crop) ||
+            keyboard?.overlaps(crop) == true ||
             jpegWidth !in 1..(crop.r-crop.l) || jpegHeight !in 1..(crop.b-crop.t))
             throw Refused("unsafe_region")
     }

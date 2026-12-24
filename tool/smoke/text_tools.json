@@ -1,7 +1,7 @@
 [
   {
     "name": "android_observe",
-    "description": "Read visible text without images. mode text/ui/delta, since=previous snapshotId for delta. format plain/compact/structured. region is left top right bottom in screen pixels. limit 1..12000.",
+    "description": "Visible text only. mode text/ui/delta/region; delta needs since=snapshotId. format plain/compact/structured; plain has no on/off states. region: left top right bottom.",
     "inputSchema": {
       "properties": {
         "mode": {
@@ -24,11 +24,14 @@
       },
       "required": [],
       "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true
     }
   },
   {
     "name": "android_text_read",
-    "description": "Read one long node from the latest snapshot. Pass returned cursor for more. limit 1..12000.",
+    "description": "Read one long node; pass the returned cursor for more.",
     "inputSchema": {
       "properties": {
         "snapshotId": {
@@ -51,11 +54,14 @@
         "nodeId"
       ],
       "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true
     }
   },
   {
     "name": "android_collect_text",
-    "description": "Start with visible descendants of an approved scroll container. direction forward/backward. Continue with collect_next. No automatic retries.",
+    "description": "Collect the text of a long list, starting with what a scroll node shows. direction forward/backward. Go on with android_collect_next.",
     "inputSchema": {
       "properties": {
         "snapshotId": {
@@ -95,11 +101,14 @@
         "direction"
       ],
       "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true
     }
   },
   {
     "name": "android_collect_next",
-    "description": "Advance the collection within its limits. Use the latest cursor once. Never retry interrupted scrolling. After uncertain_overlap or context_changed, observe and collect again from there.",
+    "description": "Scroll on and collect. Use each cursor once; after scroll_limit or time_limit go on with the new one. Backward batches go in front. Check gaps; never replay a failed scroll. After uncertain_overlap, behind_keyboard or context_changed observe and collect again from there; if keyboard is given, hide it first.",
     "inputSchema": {
       "properties": {
         "collectionId": {
@@ -118,7 +127,7 @@
   },
   {
     "name": "android_collect_stop",
-    "description": "Cancel the current collection without scrolling.",
+    "description": "Stop collecting. Does not scroll.",
     "inputSchema": {
       "properties": {
         "collectionId": {
@@ -133,7 +142,7 @@
   },
   {
     "name": "android_text_select",
-    "description": "UTF-16 [start,end). Copy defaults to MCP string only. Native selection or explicit destination clipboard needs review.",
+    "description": "Select characters [start,end) (UTF-16) of a node on the device. May need approval there.",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -160,7 +169,7 @@
   },
   {
     "name": "android_text_copy",
-    "description": "UTF-16 [start,end). Copy defaults to MCP string only. Native selection or explicit destination clipboard needs review.",
+    "description": "Return characters [start,end) (UTF-16) of a node. destination=clipboard overwrites the device clipboard instead, with approval there.",
     "inputSchema": {
       "type": "object",
       "required": [

@@ -7,7 +7,10 @@
         "required": [],
         "type": "object"
       },
-      "description": "Read permissions and lastAction. After pending_approval check this status, never resend the action."
+      "description": "Permissions, time left and lastAction. After pending_approval check here, never resend. appInFront=false: android_open_app first. paused: the owner holds the session on the device; android_screen waits a while for them, after that tell the user.",
+      "annotations": {
+        "readOnlyHint": true
+      }
     },
     {
       "name": "android_list_apps",
@@ -16,7 +19,10 @@
         "required": [],
         "type": "object"
       },
-      "description": "List the active app and any alternatives. Only canSwitch entries are switch targets."
+      "description": "The app in use, and others you may switch to (canSwitch).",
+      "annotations": {
+        "readOnlyHint": true
+      }
     },
     {
       "name": "android_open_app",
@@ -31,7 +37,7 @@
         ],
         "type": "object"
       },
-      "description": "Launch only the authorized package. pending_approval requires local confirmation."
+      "description": "Open or bring back the approved app. ready=true: its screen comes along. ready=false: not readable yet (reason); read android_screen, never resend."
     },
     {
       "name": "android_home",
@@ -46,7 +52,7 @@
         ],
         "type": "object"
       },
-      "description": "Navigate home from the authorized screen. Full control only; browse mode returns read_only."
+      "description": "Go to the home screen. ready=false, wrong_target is normal: the app was left."
     },
     {
       "name": "android_back",
@@ -61,7 +67,7 @@
         ],
         "type": "object"
       },
-      "description": "Navigate back from the authorized screen. Full control only; browse mode returns read_only."
+      "description": "Go back; also hides the keyboard. Answers like android_click. ready=false, wrong_target: the app was left."
     },
     {
       "name": "android_find",
@@ -76,7 +82,10 @@
         ],
         "type": "object"
       },
-      "description": "Return all exact text or description matches. Do not guess among duplicates."
+      "description": "Nodes with exactly this text or description. control=the clickable item around a match; lists=what can be scrolled. Never guess among duplicates.",
+      "annotations": {
+        "readOnlyHint": true
+      }
     },
     {
       "name": "android_screen",
@@ -89,7 +98,10 @@
         "required": [],
         "type": "object"
       },
-      "description": "Read the current UI. Optional previousScreenId and treeChanged compare complete screen reads, not pixels or persistence. Verify the expected result before claiming completion. format=compact (recommended) leaves out empty fields and layout-only nodes; ids stay valid."
+      "description": "Read the screen. format lines (recommended): one node per line, id \"text\" desc=\"description\" on/off/partial actions #resource. compact: JSON with bounds. full (default): also empty fields and layout nodes. checked=on/off/partial: state of a switch or checkbox; its clickable row can be a parent. keyboard=its bounds; items under it are left out.",
+      "annotations": {
+        "readOnlyHint": true
+      }
     },
     {
       "name": "android_wait",
@@ -110,7 +122,10 @@
         ],
         "type": "object"
       },
-      "description": "Wait until a node's exact text or description appears."
+      "description": "Wait until a node with exactly this text or description appears.",
+      "annotations": {
+        "readOnlyHint": true
+      }
     },
     {
       "name": "android_click",
@@ -129,7 +144,7 @@
         ],
         "type": "object"
       },
-      "description": "Click once using the latest snapshot. pending_approval requires local confirmation. Do not retry. sent returns snapshotId+changedText."
+      "description": "Click a node once. Never retry. The answer holds the next snapshotId and what changed; if there are controls you have not seen, all nodes of the screen come along. windowChanged or nodeIdsMoved without nodes: read android_screen. stale_snapshot: nothing was sent, the screen had changed; decide again from the answer (node=same/changed/gone). pending_approval: check android_status."
     },
     {
       "name": "android_long_click",
@@ -148,7 +163,7 @@
         ],
         "type": "object"
       },
-      "description": "Long press a node with long_click using the latest snapshot. Full control only; browse mode returns read_only. sent returns snapshotId+changedText."
+      "description": "Long-press a node once. Answers like android_click."
     },
     {
       "name": "android_swipe",
@@ -177,7 +192,7 @@
         ],
         "type": "object"
       },
-      "description": "Swipe once within a scrollable node, in the specified finger direction. Full control only; browse mode returns read_only. sent returns snapshotId+changedText."
+      "description": "Swipe once inside a scrollable node, in finger direction. Answers like android_click."
     },
     {
       "name": "android_type",
@@ -200,7 +215,7 @@
         ],
         "type": "object"
       },
-      "description": "Enter text without submitting. pending_approval means check android_status.lastAction, never resend; read a new screen after sent. Only locally opted-in Keep test sessions paste into focused empty rows. sent and display are not persistence: close and reopen to verify saved edits. Do not retry. sent returns snapshotId+changedText."
+      "description": "Set a field's text without submitting. Never retry. sent does not prove it was saved. If the app shows the text but does not react, clear it and use the app's own keys. Answers like android_click."
     },
     {
       "name": "android_scroll",
@@ -227,7 +242,7 @@
         ],
         "type": "object"
       },
-      "description": "Scroll a list once. pending_approval requires local confirmation. sent returns snapshotId+changedText."
+      "description": "Scroll a list once. Answers like android_click."
     }
   ]
 }

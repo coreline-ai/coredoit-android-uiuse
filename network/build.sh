@@ -15,6 +15,12 @@ echo "2aae2a120ba27e8f2b29f776a91a6e0ebb53215e345363e5fe7edd4f56e1af7c  $src" | 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp go.mod go.sum *.go "$tmp/"
+# Only what the device runs. The Mac's side (engine, local, cmd, wire) stays out of the app.
+for part in catalog device link local outside pair; do
+  mkdir "$tmp/$part"
+  cp "$part"/* "$tmp/$part/"
+  rm -f "$tmp/$part"/*_test.go
+done
 (
   cd "$tmp"
   go mod vendor

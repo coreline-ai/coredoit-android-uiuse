@@ -1,4 +1,4 @@
-package main
+package outside
 
 import (
 	"encoding/json"
@@ -11,6 +11,8 @@ import (
 	"tailscale.com/ipn/store/mem"
 )
 
+const stateFile = "tailscaled.state"
+
 // Keep node identity across launches, but never restore or persist Serve/Funnel
 // permissions. ListenFunnel normally removes AllowFunnel on listener.Close;
 // a killed Android process does not get that opportunity.
@@ -18,6 +20,9 @@ type sessionStore struct {
 	disk   ipn.StateStore
 	routes mem.Store
 }
+
+// Without is a store that never gives back or keeps such permissions.
+func Without(disk ipn.StateStore) ipn.StateStore { return &sessionStore{disk: disk} }
 
 func isRoute(k ipn.StateKey) bool {
 	return strings.HasPrefix(string(k), string(ipn.ServeConfigKey("")))
@@ -37,8 +42,9 @@ func (s *sessionStore) WriteState(k ipn.StateKey, data []byte) error {
 	return s.disk.WriteState(k, data)
 }
 
-func openState(dir string) (*sessionStore, error) {
-	path := filepath.Join(dir, "tailscaled.state")
+// OpenState is the store of the node in dir, for both ways in.
+func OpenState(dir string) (ipn.StateStore, error) {
+	path := filepath.Join(dir, stateFile)
 	disk, err := store.NewFileStore(func(string, ...any) {}, path)
 	if err != nil {
 		return nil, err
@@ -61,4 +67,20 @@ func openState(dir string) (*sessionStore, error) {
 		}
 	}
 	return &sessionStore{disk: disk}, nil
+}
+
+// Folder makes the folder that holds the node's key, and accepts only one that nobody else can look into.
+func Folder(dir string) bool {
+	if !filepath.IsAbs(dir) {
+		return false
+	}
+	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+		return false
+	}
+	d, err := os.Lstat(dir)
+	if err != nil || !d.IsDir() || d.Mode().Perm()&0077 != 0 {
+		return false
+	}
+	f, err := os.Lstat(filepath.Join(dir, stateFile))
+	return os.IsNotExist(err) || err == nil && f.Mode().IsRegular() && f.Mode().Perm()&0077 == 0
 }

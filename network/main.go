@@ -10,9 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"runtime"
 	"runtime/debug"
@@ -20,7 +18,11 @@ import (
 	"time"
 
 	"tailscale.com/ipn"
+	"tailscale.com/net/netmon"
 	"tailscale.com/tsnet"
+
+	"coredoit.local/android-use/network/device"
+	"coredoit.local/android-use/network/outside"
 )
 
 const upstream = "http://127.0.0.1:8787/mcp"
@@ -47,6 +49,28 @@ func main() {
 		return
 	}
 	log.SetOutput(io.Discard)
+	if len(args) == 1 && args[0] == "--link" {
+		// The owner's own Wi-Fi: no account, no certificate and nothing of Tailscale is involved.
+		if err := device.Run(os.Stdin, os.Stdout, linkRelay, device.Private); err != nil {
+			fmt.Printf("{\"event\":\"error\",\"code\":%q}\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(args) == 2 && args[0] == "--outside" {
+		// The same computers, when the device is in another network. A process of its own: whatever happens to
+		// Tailscale leaves the owner's Wi-Fi alone.
+		if err := device.RunOutside(os.Stdin, os.Stdout, linkRelay, func(tell func(outside.State)) (*outside.Node, error) {
+			at := &links{source: outbound}
+			useLinks(at)
+			return outside.Start(outside.Config{Dir: args[1], Name: "coredoit-use", Tell: tell,
+				Watch: func(ctx context.Context, m *netmon.Monitor) { at.watch(ctx, linkPeriod, m.InjectEvent) }})
+		}); err != nil {
+			fmt.Printf("{\"event\":\"error\",\"code\":%q}\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(args) == 2 && args[0] == "--check-funnel" {
 		if _, err := readKey(os.Stdin); err != nil {
 			fmt.Println("CHECK login")
@@ -79,33 +103,13 @@ func run(args []string) string {
 		fmt.Println("VERIFIED")
 		return ""
 	}
-	if !privateState(args[1]) {
+	if !outside.Folder(args[1]) {
 		return "state"
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { io.Copy(io.Discard, os.Stdin); cancel() }()
 	return serve(ctx, args[1], key, args[0] != "--connect", args[0] == "--dual-oauth")
-}
-
-func privateState(dir string) bool {
-	if !filepath.IsAbs(dir) {
-		return false
-	}
-	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
-		return false
-	}
-	d, err := os.Lstat(dir)
-	if err != nil || !d.IsDir() || d.Mode().Perm()&0077 != 0 {
-		return false
-	}
-	f, err := os.Lstat(filepath.Join(dir, "tailscaled.state"))
-	return os.IsNotExist(err) || (err == nil && f.Mode().IsRegular() && f.Mode().Perm()&0077 == 0)
-}
-
-func validAuth(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.User == nil && (u.Host == "login.tailscale.com" || u.Host == "controlplane.tailscale.com") && len(u.Path) > 1 && u.Fragment == "" && !strings.ContainsRune(raw, 32) && !strings.ContainsRune(raw, 92) && u.String() == raw
 }
 
 var setupURL = regexp.MustCompile(`^https://(login|console)\.tailscale\.com/f/funnel\?node=[a-zA-Z0-9_-]{1,128}$`)
@@ -126,16 +130,23 @@ func registrationFailure(err error, state string) string {
 
 func serve(ctx context.Context, dir string, key []byte, public, dualOAuth bool) string {
 	discard := func(string, ...any) {}
-	storage, err := openState(dir)
+	storage, err := outside.OpenState(dir)
 	if err != nil {
 		return "state"
 	}
+	link := &links{source: outbound}
+	useLinks(link)
 	node := &tsnet.Server{Store: storage, Dir: dir, Hostname: "coredoit-use", UserLogf: discard, Logf: discard}
 	lc, err := node.LocalClient()
 	if err != nil {
 		return "login"
 	}
 	defer node.Close()
+	if monitor, ok := node.Sys().NetMon.GetOK(); ok {
+		watching, stopWatch := context.WithCancel(ctx)
+		defer stopWatch()
+		go link.watch(watching, linkPeriod, monitor.InjectEvent)
+	}
 	login, stop := context.WithTimeout(ctx, 5*time.Minute)
 	defer func() { stop() }()
 	prev, backend := "", ""
@@ -154,7 +165,7 @@ func serve(ctx context.Context, dir string, key []byte, public, dualOAuth bool) 
 			break
 		}
 		if raw := status.AuthURL; backend != "NeedsMachineAuth" && raw != "" && raw != prev {
-			if !validAuth(raw) {
+			if !outside.LoginURL(raw) {
 				return "login"
 			}
 			// One private registration window from the first usable URL.
@@ -264,7 +275,8 @@ func serve(ctx context.Context, dir string, key []byte, public, dualOAuth bool) 
 		listener = o.listener
 	}
 	defer listener.Close()
-	t := &http.Transport{DialContext: verifiedDial(key), DisableCompression: true, MaxConnsPerHost: 4, ResponseHeaderTimeout: 15 * time.Second}
+	// The app closes a connection after 45 idle seconds. Let go of it first, or a request could meet that moment.
+	t := &http.Transport{DialContext: verifiedDial(key), DisableCompression: true, MaxConnsPerHost: 4, ResponseHeaderTimeout: 15 * time.Second, IdleConnTimeout: idleLimit}
 	defer t.CloseIdleConnections()
 	// Private, device-reviewed MCP calls can spend 60s awaiting the owner.
 	// Keep the public and pairing transports on their separate short budgets.
@@ -278,9 +290,9 @@ func serve(ctx context.Context, dir string, key []byte, public, dualOAuth bool) 
 		defer pairTransport.CloseIdleConnections()
 		t.ResponseHeaderTimeout = 75 * time.Second
 		writeTimeout = 80 * time.Second
-		route = privatePair(route, pairTransport, key)
+		route = privatePair(route, pairTransport, key, tailnetPeer(lc))
 	}
-	srv := &http.Server{Handler: route, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: writeTimeout, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
+	srv := &http.Server{Handler: route, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: writeTimeout, IdleTimeout: idleLimit, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
 	defer srv.Close()
 	if ctx.Err() != nil {
 		return ""
@@ -305,6 +317,10 @@ func serve(ctx context.Context, dir string, key []byte, public, dualOAuth bool) 
 	}
 }
 
+// How long a connection without a request stays open, on both sides of this relay. The Mac bridge stops
+// using one after 20 seconds (KEEP_IDLE in mcp_smoke.py), so it never writes to one that is being closed.
+const idleLimit = 30 * time.Second
+
 // Only a valid Coredoit session bearer (16 random bytes encoded as raw base64url)
 // can be passed on. Android SessionManager owns token verification and revocation.
 func hasBearer(h http.Header) bool {
@@ -320,7 +336,15 @@ func hasBearer(h http.Header) bool {
 	return e == nil && len(b) == 16
 }
 
-func handler(t http.RoundTripper) http.HandlerFunc {
+// linkRelay carries requests of a saved computer to the app, with the header that names it.
+func linkRelay(key []byte) http.Handler {
+	// The owner may be asked on the device first, for up to 45 seconds.
+	return handler(&http.Transport{DialContext: verifiedDial(key), DisableCompression: true, MaxConnsPerHost: 8,
+		ResponseHeaderTimeout: 75 * time.Second, IdleConnTimeout: idleLimit}, device.LinkHeader)
+}
+
+// handler passes on the headers it knows, and those in more.
+func handler(t http.RoundTripper, more ...string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || r.URL.IsAbs() || r.URL.RequestURI() != "/mcp" || r.Header.Values("Origin") != nil {
 			w.WriteHeader(403)
@@ -343,7 +367,7 @@ func handler(t http.RoundTripper) http.HandlerFunc {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")
 		req.Header.Set("Origin", "http://127.0.0.1:8787")
-		for _, h := range []string{"Authorization", "Mcp-Session-Id", "MCP-Protocol-Version"} {
+		for _, h := range append([]string{"Authorization", "Mcp-Session-Id", "MCP-Protocol-Version"}, more...) {
 			if value := r.Header.Get(h); value != "" {
 				req.Header.Set(h, value)
 			}

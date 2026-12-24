@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.view.WindowManager
 import com.coredoit.coredoit_android_use.session.ApprovalAttempt
 import com.coredoit.coredoit_android_use.session.PrivateWindow
+import com.coredoit.coredoit_android_use.session.approvalScope
 
 /** A notification can only open the manager; only its focused dialog can approve. */
 internal object StandbyPrompt {
@@ -33,21 +34,28 @@ internal object StandbyPrompt {
                 main.postDelayed({ show() }, 250)
                 return
             }
-            val scope = if (window.launchOnly) "목록 검색·앱 실행·허용 앱의 전면 여부만. 화면 읽기·조작 불가" else if (window.control) "화면 읽기 및 제어" else if (window.scroll) "화면 읽기 및 목록 스크롤만" else "화면 읽기만"
-            val warning = if (paste) "\n시험 항목 붙여넣기 · 클립보드 덮어쓰기" else ""
+            val scope = when {
+                window.launchOnly -> "앱 목록 검색과 앱 열기만 합니다. 화면 읽기·조작은 할 수 없습니다."
+                window.scroll -> "화면을 읽고 목록을 스크롤하기만 합니다."
+                else -> approvalScope(window.control, emptySet())
+            }
             val repeated = if (window.launchOnly || window.control || window.workflow || paste) null else
-                android.widget.CheckBox(activity).apply {
+                CoredoitStyle.checkbox(activity).apply {
                     text = "이 연결로 같은 앱의 위 권한 반복 허용 · 대기 종료까지 최대 ${window.minutes}분, 작업당 10분. 화면을 끄면 종료"
                     isChecked = false
-                    filterTouchesWhenObscured = true
-                    CoredoitStyle.checkbox(this)
                 }
             val confirm = if (window.launchOnly) "실행 전용 승인" else if (openTarget == null) "연결 승인" else "승인하고 앱 열기"
-            val opening = if (openTarget == null) "" else "\n승인하면 선택한 앱이 열립니다. 반복 갱신 시에는 다시 열지 않습니다."
+            val panel = ApprovalPanel(activity, ApprovalPanel.number(activity, number), listOfNotNull(
+                "사용할 앱" to if (window.launchOnly) window.target else ApprovalPanel.app(label, window.target),
+                "할 수 있는 일" to scope,
+                if (paste) "주의" to "시험 항목을 붙여넣습니다. 클립보드를 덮어씁니다." else null,
+                "시간" to "작업 한 번에 최대 10분 · 세션 중지를 누르거나 화면을 끄면 바로 끝납니다.",
+                "" to "승인하면 기존 연결은 종료됩니다." +
+                    if (openTarget == null) "" else " 선택한 앱이 바로 열립니다. 반복 갱신 때는 다시 열지 않습니다.",
+            ), repeated)
             val dialog = AlertDialog.Builder(activity, CoredoitStyle.THEME)
-                .apply { if (repeated != null) setView(repeated) }
-                .setTitle("$label · 사설망 연결 승인")
-                .setMessage(CoredoitStyle.emphasize("대상: ${window.target}\n권한: $scope · 최대 10분$warning$opening\n\n연결 번호  $number\n직접 요청하고 컴퓨터와 번호가 같을 때만 승인하세요. 승인하면 기존 연결은 종료됩니다.", number))
+                .setView(panel)
+                .setTitle("$label · 연결을 승인할까요?")
                 .setNegativeButton("거절") { _, _ -> attempt.fail("declined") }
                 .setPositiveButton(confirm) { _, _ ->
                     if (UsbApprovalProvider.foreground === activity &&
@@ -65,6 +73,7 @@ internal object StandbyPrompt {
             try {
                 dialog.show()
                 CoredoitStyle.apply(dialog)
+                panel.yieldTo(dialog)
                 CoredoitStyle.announce(dialog)
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
                 attempt.shown()

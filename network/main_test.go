@@ -3,12 +3,12 @@ package main
 import (
 	"bytes"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -16,29 +16,6 @@ func TestOffline(t *testing.T) {
 	var w bytes.Buffer
 	if !selfTest(&w) || !strings.Contains(w.String(), "arch="+runtime.GOARCH) || !strings.Contains(w.String(), "tailscale.com=v1.106.7") {
 		t.Fatal("missing version or architecture")
-	}
-}
-
-func TestState(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if !privateState(dir) {
-		t.Fatal("empty private state directory rejected")
-	}
-	file := filepath.Join(dir, "tailscaled.state")
-	if err := os.WriteFile(file, []byte("fixture"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if !privateState(dir) {
-		t.Fatal("private state rejected")
-	}
-	if err := os.Chmod(file, 0644); err != nil {
-		t.Fatal(err)
-	}
-	if privateState(dir) {
-		t.Fatal("shared state accepted")
 	}
 }
 
@@ -110,5 +87,37 @@ func TestOfficialSetupOnly(t *testing.T) {
 		if validSetup(raw) {
 			t.Fatal("unsafe approval URL")
 		}
+	}
+}
+
+// The Mac bridge sends one request after another on the same connection.
+func TestRelayKeepsOneConnection(t *testing.T) {
+	var opened atomic.Int32
+	relay := httptest.NewUnstartedServer(handler(fakeTransport(func(r *http.Request) (*http.Response, error) {
+		body, _ := io.ReadAll(r.Body)
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(body))}, nil
+	})))
+	relay.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			opened.Add(1)
+		}
+	}
+	relay.Start()
+	defer relay.Close()
+	for range 3 {
+		req, _ := http.NewRequest("POST", relay.URL+"/mcp", strings.NewReader(strings.Repeat("a", 5000)))
+		req.Header.Set("Authorization", "Bearer "+strings.Repeat("A", 22))
+		resp, err := relay.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != 200 || len(body) != 5000 {
+			t.Fatal("relay", resp.StatusCode, len(body), err)
+		}
+	}
+	if opened.Load() != 1 {
+		t.Fatal("connections", opened.Load())
 	}
 }

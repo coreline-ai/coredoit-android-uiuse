@@ -47,5 +47,6 @@ app.*.map.json
 # Local MCP configuration and build output
 /.codex/
 /network/build/
+/mac/build/
 .env
 *.key

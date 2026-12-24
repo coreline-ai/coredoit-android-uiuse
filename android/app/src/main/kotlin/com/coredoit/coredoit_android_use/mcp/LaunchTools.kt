@@ -6,6 +6,7 @@ import com.coredoit.coredoit_android_use.session.ActivityLog
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
@@ -67,7 +68,8 @@ internal class LaunchSession(
                 else -> throw Refused("not_available")
             }
         }
-        checkLive()
+        // A launch that was sent stays sent, also when the session ends right after it.
+        if ("outcome" !in data) checkLive()
         return data
     }
 }
@@ -78,7 +80,8 @@ internal fun Server.registerLaunchTools(session: LaunchSession, log: ActivityLog
             if (field != null) putJsonObject(field) { put("type", "string") }
         }
         addTool(name = "android_$name", description = description,
-            inputSchema = ToolSchema(properties = properties, required = listOfNotNull(field))) { req ->
+            inputSchema = ToolSchema(properties = properties, required = listOfNotNull(field)),
+            toolAnnotations = if (name == "open_app" || name == "end_batch") null else ToolAnnotations(readOnlyHint = true)) { req ->
             runInterruptible(Dispatchers.IO) {
                 val response = try {
                     val args = req.params.arguments ?: buildJsonObject {}
@@ -89,7 +92,10 @@ internal fun Server.registerLaunchTools(session: LaunchSession, log: ActivityLog
                     }
                     session.call(name, value)
                 } catch (e: Exception) {
-                    buildJsonObject { put("errorCode", (e as? Refused)?.code ?: "unconfirmed") }
+                    buildJsonObject {
+                        if (name == "open_app" && e !is Refused) put("outcome", "unknown")
+                        put("errorCode", (e as? Refused)?.code ?: "unconfirmed")
+                    }
                 }
                 val failed = "errorCode" in response
                 log.record(name, when {

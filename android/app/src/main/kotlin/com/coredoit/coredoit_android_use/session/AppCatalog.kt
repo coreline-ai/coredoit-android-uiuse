@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import android.provider.Settings
 import com.coredoit.coredoit_android_use.bridge.AppEntry
 
@@ -34,6 +35,13 @@ class AppCatalog(private val context: Context) {
             ?.substringBefore('/')?.let { add(it) }
     }
 
+    /** The protected packages as of at most a second ago. Every step of a request asks, each time over several system calls. */
+    private fun recentFixed(): Set<String> {
+        val now = SystemClock.elapsedRealtime()
+        return recent?.takeIf { now - it.first < 1000 }?.second ?: fixedPackages().also { recent = now to it }
+    }
+    @Volatile private var recent: Pair<Long, Set<String>>? = null
+
     private fun candidates(target: String? = null) =
         pm.queryIntentActivities(launcher().setPackage(target), 0)
             .filter { it.activityInfo.exported && it.activityInfo.enabled && it.activityInfo.applicationInfo.enabled }
@@ -52,6 +60,16 @@ class AppCatalog(private val context: Context) {
             val label = label(it.activityInfo.applicationInfo)
             AppEntry(name, label, name in fixed || name in denied, name in fixed)
         }.sortedBy { it.label.lowercase() }
+    }
+
+    /** A small PNG of the app's launcher icon, for the picker rows. */
+    fun icon(name: String, size: Int = 96): ByteArray? {
+        val drawable = candidates(name).firstOrNull()?.activityInfo?.loadIcon(pm) ?: return null
+        val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        drawable.setBounds(0, 0, size, size)
+        drawable.draw(android.graphics.Canvas(bitmap))
+        return java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            .toByteArray().also { bitmap.recycle() }
     }
 
     fun protect(name: String, protect: Boolean) {
@@ -110,10 +128,12 @@ class AppCatalog(private val context: Context) {
             info.lastUpdateTime, label(activity.applicationInfo))
     }
 
-    fun valid(target: Target): Boolean = try {
+    /** The app itself is always looked up. [fresh] false is for looking only; sending something needs everything as it is now. */
+    fun valid(target: Target, fresh: Boolean = true): Boolean = try {
         val info = pm.getPackageInfo(target.name, 0)
         info.applicationInfo?.uid == target.uid && info.lastUpdateTime == target.updated &&
-            info.applicationInfo?.enabled == true && target.name !in excluded() && target.name !in fixedPackages()
+            info.applicationInfo?.enabled == true && target.name !in excluded() &&
+            target.name !in (if (fresh) fixedPackages() else recentFixed())
     } catch (_: PackageManager.NameNotFoundException) {
         false
     }

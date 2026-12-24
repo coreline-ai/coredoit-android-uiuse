@@ -1,0 +1,1386 @@
+## open oauth-protected-resource
+HTTP/1.1 200 OK
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: no-referrer
+Content-Length: 180
+Content-Type: application/json
+Connection: close
+
+{"resource":"https://example.ts.net/mcp","authorization_servers":["https://example.ts.net"],"scopes_supported":["phone:read","phone:request"],"bearer_methods_supported":["header"]}
+## open oauth-protected-resource/mcp
+same as open oauth-protected-resource
+## open oauth-authorization-server
+HTTP/1.1 200 OK
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: no-referrer
+Content-Length: 631
+Content-Type: application/json
+Connection: close
+
+{"issuer":"https://example.ts.net","authorization_response_iss_parameter_supported":true,"client_id_metadata_document_supported":true,"authorization_endpoint":"https://example.ts.net/oauth/authorize","token_endpoint":"https://example.ts.net/oauth/token","revocation_endpoint":"https://example.ts.net/oauth/revoke","revocation_endpoint_auth_methods_supported":["none"],"scopes_supported":["phone:read","phone:request"],"response_types_supported":["code"],"response_modes_supported":["query"],"grant_types_supported":["authorization_code"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"]}
+## open openid-configuration
+HTTP/1.1 404 Not Found
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: no-referrer
+Content-Length: 27
+Content-Type: application/json
+Connection: close
+
+{"error":"invalid_request"}
+## open ChatGPT authorize [null]
+HTTP/1.1 200 OK
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: strict-origin
+Set-Cookie: __Host-coredoit=<random>; Path=/; Max-Age=360; Secure; HttpOnly; SameSite=Strict
+Content-Length: 1591
+Content-Type: text/html; charset=UTF-8
+Connection: close
+
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Coredoit Android Use</title><style>*{box-sizing:border-box}body{margin:0;background:#0d0f12;color:#f7f7f4;font:16px/1.6 system-ui,sans-serif;word-break:keep-all}main{max-width:440px;margin:8vh auto;padding:26px}h1{font-size:16px;color:#ffd400;margin:0 0 30px}h2{font-size:25px;line-height:1.3}p{color:#c9cfda}label{font-weight:600}input,button{width:100%;border-radius:12px;padding:14px;font:inherit}input{background:#191c22;color:white;border:1px solid #737984;font:26px monospace;letter-spacing:.3em;text-align:center;margin:8px 0 18px}button{font-weight:700;background:#ffd400;color:#101215;border:0}small{display:block;margin-top:18px;color:#acb3c2}a{color:#ffd400}</style></head><body><main>
+        <h1>Coredoit Android Use</h1>
+        <h2>ChatGPT 연결</h2><p>선택한 앱 화면 읽기 전용</p>
+            <p>직접 요청한 연결인지 확인하고 Coredoit 앱에서 발급한 6자리 코드를 입력하세요.</p>
+            <form method="post" action="/oauth/authorize">
+            <input type="hidden" name="csrf" value="<random>">
+            <label>연결 코드 <input name="code" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+            <button type="submit">기기에 승인 요청</button></form>
+            <small>코드는 발급 후 3분간 유효합니다. AI 채팅창에 입력하지 마세요.</small></main></body></html>
+## open ChatGPT authorize []
+HTTP/1.1 400 Bad Request
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: no-referrer
+Content-Length: 25
+Content-Type: application/json
+Connection: close
+
+{"error":"invalid_scope"}
+## open ChatGPT authorize [phone:read]
+same as open ChatGPT authorize [null]
+## open ChatGPT authorize [phone:read phone:request]
+HTTP/1.1 200 OK
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: strict-origin
+Set-Cookie: __Host-coredoit=<random>; Path=/; Max-Age=360; Secure; HttpOnly; SameSite=Strict
+Content-Length: 1690
+Content-Type: text/html; charset=UTF-8
+Connection: close
+
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Coredoit Android Use</title><style>*{box-sizing:border-box}body{margin:0;background:#0d0f12;color:#f7f7f4;font:16px/1.6 system-ui,sans-serif;word-break:keep-all}main{max-width:440px;margin:8vh auto;padding:26px}h1{font-size:16px;color:#ffd400;margin:0 0 30px}h2{font-size:25px;line-height:1.3}p{color:#c9cfda}label{font-weight:600}input,button{width:100%;border-radius:12px;padding:14px;font:inherit}input{background:#191c22;color:white;border:1px solid #737984;font:26px monospace;letter-spacing:.3em;text-align:center;margin:8px 0 18px}button{font-weight:700;background:#ffd400;color:#101215;border:0}small{display:block;margin-top:18px;color:#acb3c2}a{color:#ffd400}</style></head><body><main>
+        <h1>Coredoit Android Use</h1>
+        <h2>ChatGPT 연결</h2><p>선택한 앱 화면 읽기 및 동작 요청. 탐색 모드에서 허용된 스크롤 외에는 기기에서 개별 확인합니다.</p>
+            <p>직접 요청한 연결인지 확인하고 Coredoit 앱에서 발급한 6자리 코드를 입력하세요.</p>
+            <form method="post" action="/oauth/authorize">
+            <input type="hidden" name="csrf" value="<random>">
+            <label>연결 코드 <input name="code" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+            <button type="submit">기기에 승인 요청</button></form>
+            <small>코드는 발급 후 3분간 유효합니다. AI 채팅창에 입력하지 마세요.</small></main></body></html>
+## open ChatGPT authorize [phone:request phone:read]
+same as open ChatGPT authorize [phone:read phone:request]
+## open ChatGPT authorize [phone:request]
+same as open ChatGPT authorize []
+## open ChatGPT authorize [phone:read phone:read]
+same as open ChatGPT authorize []
+## open ChatGPT authorize [phone:read  phone:request]
+same as open ChatGPT authorize []
+## open ChatGPT authorize [ phone:read]
+same as open ChatGPT authorize []
+## open ChatGPT authorize [phone:read phone:request phone:request]
+same as open ChatGPT authorize []
+## open ChatGPT authorize [phone:write]
+same as open ChatGPT authorize []
+## open ChatGPT authorize [phone:control]
+same as open ChatGPT authorize []
+## open ChatGPT authorize [phone:read phone:control]
+same as open ChatGPT authorize []
+## open ChatGPT authorize [phone:control phone:read]
+same as open ChatGPT authorize []
+## open ChatGPT authorize [phone:read phone:request phone:control]
+same as open ChatGPT authorize []
+## open ChatGPT authorize [phone:read offline_access]
+same as open ChatGPT authorize []
+## open ChatGPT flow [null] wrong code
+HTTP/1.1 403 Forbidden
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: strict-origin
+Set-Cookie: __Host-coredoit=<random>; Path=/; Max-Age=360; Secure; HttpOnly; SameSite=Strict
+Content-Length: 1686
+Content-Type: text/html; charset=UTF-8
+Connection: close
+
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Coredoit Android Use</title><style>*{box-sizing:border-box}body{margin:0;background:#0d0f12;color:#f7f7f4;font:16px/1.6 system-ui,sans-serif;word-break:keep-all}main{max-width:440px;margin:8vh auto;padding:26px}h1{font-size:16px;color:#ffd400;margin:0 0 30px}h2{font-size:25px;line-height:1.3}p{color:#c9cfda}label{font-weight:600}input,button{width:100%;border-radius:12px;padding:14px;font:inherit}input{background:#191c22;color:white;border:1px solid #737984;font:26px monospace;letter-spacing:.3em;text-align:center;margin:8px 0 18px}button{font-weight:700;background:#ffd400;color:#101215;border:0}small{display:block;margin-top:18px;color:#acb3c2}a{color:#ffd400}</style></head><body><main>
+        <h1>Coredoit Android Use</h1>
+        <h2>ChatGPT 연결</h2><p>선택한 앱 화면 읽기 전용</p>
+            <p>직접 요청한 연결인지 확인하고 Coredoit 앱에서 발급한 6자리 코드를 입력하세요.</p><p role="alert">코드가 일치하지 않습니다. 남은 입력 기회는 4회입니다.</p>
+            <form method="post" action="/oauth/authorize">
+            <input type="hidden" name="csrf" value="<random>">
+            <label>연결 코드 <input name="code" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+            <button type="submit">기기에 승인 요청</button></form>
+            <small>코드는 발급 후 3분간 유효합니다. AI 채팅창에 입력하지 마세요.</small></main></body></html>
+## open ChatGPT flow [null] waiting
+HTTP/1.1 200 OK
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: no-referrer
+Content-Length: 1153
+Content-Type: text/html; charset=UTF-8
+Connection: close
+
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="2;url=/oauth/authorize?poll=1">
+        <title>Coredoit Android Use</title><style>*{box-sizing:border-box}body{margin:0;background:#0d0f12;color:#f7f7f4;font:16px/1.6 system-ui,sans-serif;word-break:keep-all}main{max-width:440px;margin:8vh auto;padding:26px}h1{font-size:16px;color:#ffd400;margin:0 0 30px}h2{font-size:25px;line-height:1.3}p{color:#c9cfda}label{font-weight:600}input,button{width:100%;border-radius:12px;padding:14px;font:inherit}input{background:#191c22;color:white;border:1px solid #737984;font:26px monospace;letter-spacing:.3em;text-align:center;margin:8px 0 18px}button{font-weight:700;background:#ffd400;color:#101215;border:0}small{display:block;margin-top:18px;color:#acb3c2}a{color:#ffd400}</style></head><body><main>
+        <h1>Coredoit Android Use</h1>
+        <h2>기기에서 승인해 주세요</h2><p>Coredoit 앱에서 서비스 이름과 권한을 확인하세요. 승인 후 이 페이지가 자동으로 이동합니다.</p></main></body></html>
+## open ChatGPT flow [null] pending
+[ChatGPT, false]
+## open ChatGPT flow [null] approved
+true
+## open ChatGPT flow [null] redirect
+HTTP/1.1 302 Found
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: no-referrer
+Location: https://chatgpt.com/connector_platform_oauth_redirect?code=<random>&state=a%26b&iss=https%3A%2F%2Fexample.ts.net
+Content-Length: 0
+Content-Type: text/html; charset=UTF-8
+Connection: close
+## open ChatGPT flow [null] token asks more
+same as open ChatGPT authorize []
+## open ChatGPT flow [null] token
+HTTP/1.1 200 OK
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: no-referrer
+Content-Length: 126
+Content-Type: application/json
+Connection: close
+
+{"access_token":"cau_<random>","token_type":"Bearer","expires_in":600,"scope":"phone:read"}
+## open ChatGPT flow [null] token reused
+HTTP/1.1 400 Bad Request
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: no-referrer
+Content-Length: 25
+Content-Type: application/json
+Connection: close
+
+{"error":"invalid_grant"}
+## open ChatGPT flow [null] state
+[true, false, ChatGPT]
+## open ChatGPT flow [null] revoke
+HTTP/1.1 200 OK
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: no-referrer
+Content-Length: 0
+Content-Type: application/json
+Connection: close
+## open ChatGPT flow [null] after
+[false, false, null]
+## open ChatGPT flow [phone:read] wrong code
+same as open ChatGPT flow [null] wrong code
+## open ChatGPT flow [phone:read] waiting
+same as open ChatGPT flow [null] waiting
+## open ChatGPT flow [phone:read] pending
+same as open ChatGPT flow [null] pending
+## open ChatGPT flow [phone:read] approved
+same as open ChatGPT flow [null] approved
+## open ChatGPT flow [phone:read] redirect
+same as open ChatGPT flow [null] redirect
+## open ChatGPT flow [phone:read] token asks more
+same as open ChatGPT authorize []
+## open ChatGPT flow [phone:read] token
+same as open ChatGPT flow [null] token
+## open ChatGPT flow [phone:read] token reused
+same as open ChatGPT flow [null] token reused
+## open ChatGPT flow [phone:read] state
+same as open ChatGPT flow [null] state
+## open ChatGPT flow [phone:read] revoke
+same as open ChatGPT flow [null] revoke
+## open ChatGPT flow [phone:read] after
+same as open ChatGPT flow [null] after
+## open ChatGPT flow [phone:request phone:read] wrong code
+HTTP/1.1 403 Forbidden
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: strict-origin
+Set-Cookie: __Host-coredoit=<random>; Path=/; Max-Age=360; Secure; HttpOnly; SameSite=Strict
+Content-Length: 1785
+Content-Type: text/html; charset=UTF-8
+Connection: close
+
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Coredoit Android Use</title><style>*{box-sizing:border-box}body{margin:0;background:#0d0f12;color:#f7f7f4;font:16px/1.6 system-ui,sans-serif;word-break:keep-all}main{max-width:440px;margin:8vh auto;padding:26px}h1{font-size:16px;color:#ffd400;margin:0 0 30px}h2{font-size:25px;line-height:1.3}p{color:#c9cfda}label{font-weight:600}input,button{width:100%;border-radius:12px;padding:14px;font:inherit}input{background:#191c22;color:white;border:1px solid #737984;font:26px monospace;letter-spacing:.3em;text-align:center;margin:8px 0 18px}button{font-weight:700;background:#ffd400;color:#101215;border:0}small{display:block;margin-top:18px;color:#acb3c2}a{color:#ffd400}</style></head><body><main>
+        <h1>Coredoit Android Use</h1>
+        <h2>ChatGPT 연결</h2><p>선택한 앱 화면 읽기 및 동작 요청. 탐색 모드에서 허용된 스크롤 외에는 기기에서 개별 확인합니다.</p>
+            <p>직접 요청한 연결인지 확인하고 Coredoit 앱에서 발급한 6자리 코드를 입력하세요.</p><p role="alert">코드가 일치하지 않습니다. 남은 입력 기회는 4회입니다.</p>
+            <form method="post" action="/oauth/authorize">
+            <input type="hidden" name="csrf" value="<random>">
+            <label>연결 코드 <input name="code" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+            <button type="submit">기기에 승인 요청</button></form>
+            <small>코드는 발급 후 3분간 유효합니다. AI 채팅창에 입력하지 마세요.</small></main></body></html>
+## open ChatGPT flow [phone:request phone:read] waiting
+same as open ChatGPT flow [null] waiting
+## open ChatGPT flow [phone:request phone:read] pending
+[ChatGPT · 화면 읽기 및 동작 요청 (매번 승인 필요), true]
+## open ChatGPT flow [phone:request phone:read] approved
+same as open ChatGPT flow [null] approved
+## open ChatGPT flow [phone:request phone:read] redirect
+same as open ChatGPT flow [null] redirect
+## open ChatGPT flow [phone:request phone:read] token asks more
+same as open ChatGPT authorize []
+## open ChatGPT flow [phone:request phone:read] token
+HTTP/1.1 200 OK
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: no-referrer
+Content-Length: 140
+Content-Type: application/json
+Connection: close
+
+{"access_token":"cau_<random>","token_type":"Bearer","expires_in":600,"scope":"phone:read phone:request"}
+## open ChatGPT flow [phone:request phone:read] token reused
+same as open ChatGPT flow [null] token reused
+## open ChatGPT flow [phone:request phone:read] state
+[true, true, ChatGPT]
+## open ChatGPT flow [phone:request phone:read] revoke
+same as open ChatGPT flow [null] revoke
+## open ChatGPT flow [phone:request phone:read] after
+same as open ChatGPT flow [null] after
+## open Claude authorize [null]
+HTTP/1.1 200 OK
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: strict-origin
+Set-Cookie: __Host-coredoit=<random>; Path=/; Max-Age=360; Secure; HttpOnly; SameSite=Strict
+Content-Length: 1590
+Content-Type: text/html; charset=UTF-8
+Connection: close
+
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Coredoit Android Use</title><style>*{box-sizing:border-box}body{margin:0;background:#0d0f12;color:#f7f7f4;font:16px/1.6 system-ui,sans-serif;word-break:keep-all}main{max-width:440px;margin:8vh auto;padding:26px}h1{font-size:16px;color:#ffd400;margin:0 0 30px}h2{font-size:25px;line-height:1.3}p{color:#c9cfda}label{font-weight:600}input,button{width:100%;border-radius:12px;padding:14px;font:inherit}input{background:#191c22;color:white;border:1px solid #737984;font:26px monospace;letter-spacing:.3em;text-align:center;margin:8px 0 18px}button{font-weight:700;background:#ffd400;color:#101215;border:0}small{display:block;margin-top:18px;color:#acb3c2}a{color:#ffd400}</style></head><body><main>
+        <h1>Coredoit Android Use</h1>
+        <h2>Claude 연결</h2><p>선택한 앱 화면 읽기 전용</p>
+            <p>직접 요청한 연결인지 확인하고 Coredoit 앱에서 발급한 6자리 코드를 입력하세요.</p>
+            <form method="post" action="/oauth/authorize">
+            <input type="hidden" name="csrf" value="<random>">
+            <label>연결 코드 <input name="code" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+            <button type="submit">기기에 승인 요청</button></form>
+            <small>코드는 발급 후 3분간 유효합니다. AI 채팅창에 입력하지 마세요.</small></main></body></html>
+## open Claude authorize []
+same as open ChatGPT authorize []
+## open Claude authorize [phone:read]
+same as open Claude authorize [null]
+## open Claude authorize [phone:read phone:request]
+HTTP/1.1 200 OK
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: strict-origin
+Set-Cookie: __Host-coredoit=<random>; Path=/; Max-Age=360; Secure; HttpOnly; SameSite=Strict
+Content-Length: 1689
+Content-Type: text/html; charset=UTF-8
+Connection: close
+
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Coredoit Android Use</title><style>*{box-sizing:border-box}body{margin:0;background:#0d0f12;color:#f7f7f4;font:16px/1.6 system-ui,sans-serif;word-break:keep-all}main{max-width:440px;margin:8vh auto;padding:26px}h1{font-size:16px;color:#ffd400;margin:0 0 30px}h2{font-size:25px;line-height:1.3}p{color:#c9cfda}label{font-weight:600}input,button{width:100%;border-radius:12px;padding:14px;font:inherit}input{background:#191c22;color:white;border:1px solid #737984;font:26px monospace;letter-spacing:.3em;text-align:center;margin:8px 0 18px}button{font-weight:700;background:#ffd400;color:#101215;border:0}small{display:block;margin-top:18px;color:#acb3c2}a{color:#ffd400}</style></head><body><main>
+        <h1>Coredoit Android Use</h1>
+        <h2>Claude 연결</h2><p>선택한 앱 화면 읽기 및 동작 요청. 탐색 모드에서 허용된 스크롤 외에는 기기에서 개별 확인합니다.</p>
+            <p>직접 요청한 연결인지 확인하고 Coredoit 앱에서 발급한 6자리 코드를 입력하세요.</p>
+            <form method="post" action="/oauth/authorize">
+            <input type="hidden" name="csrf" value="<random>">
+            <label>연결 코드 <input name="code" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+            <button type="submit">기기에 승인 요청</button></form>
+            <small>코드는 발급 후 3분간 유효합니다. AI 채팅창에 입력하지 마세요.</small></main></body></html>
+## open Claude authorize [phone:request phone:read]
+same as open Claude authorize [phone:read phone:request]
+## open Claude authorize [phone:request]
+same as open ChatGPT authorize []
+## open Claude authorize [phone:read phone:read]
+same as open ChatGPT authorize []
+## open Claude authorize [phone:read  phone:request]
+same as open ChatGPT authorize []
+## open Claude authorize [ phone:read]
+same as open ChatGPT authorize []
+## open Claude authorize [phone:read phone:request phone:request]
+same as open ChatGPT authorize []
+## open Claude authorize [phone:write]
+same as open ChatGPT authorize []
+## open Claude authorize [phone:control]
+same as open ChatGPT authorize []
+## open Claude authorize [phone:read phone:control]
+same as open ChatGPT authorize []
+## open Claude authorize [phone:control phone:read]
+same as open ChatGPT authorize []
+## open Claude authorize [phone:read phone:request phone:control]
+same as open ChatGPT authorize []
+## open Claude authorize [phone:read offline_access]
+same as open ChatGPT authorize []
+## open Claude flow [null] wrong code
+HTTP/1.1 403 Forbidden
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: strict-origin
+Set-Cookie: __Host-coredoit=<random>; Path=/; Max-Age=360; Secure; HttpOnly; SameSite=Strict
+Content-Length: 1685
+Content-Type: text/html; charset=UTF-8
+Connection: close
+
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Coredoit Android Use</title><style>*{box-sizing:border-box}body{margin:0;background:#0d0f12;color:#f7f7f4;font:16px/1.6 system-ui,sans-serif;word-break:keep-all}main{max-width:440px;margin:8vh auto;padding:26px}h1{font-size:16px;color:#ffd400;margin:0 0 30px}h2{font-size:25px;line-height:1.3}p{color:#c9cfda}label{font-weight:600}input,button{width:100%;border-radius:12px;padding:14px;font:inherit}input{background:#191c22;color:white;border:1px solid #737984;font:26px monospace;letter-spacing:.3em;text-align:center;margin:8px 0 18px}button{font-weight:700;background:#ffd400;color:#101215;border:0}small{display:block;margin-top:18px;color:#acb3c2}a{color:#ffd400}</style></head><body><main>
+        <h1>Coredoit Android Use</h1>
+        <h2>Claude 연결</h2><p>선택한 앱 화면 읽기 전용</p>
+            <p>직접 요청한 연결인지 확인하고 Coredoit 앱에서 발급한 6자리 코드를 입력하세요.</p><p role="alert">코드가 일치하지 않습니다. 남은 입력 기회는 4회입니다.</p>
+            <form method="post" action="/oauth/authorize">
+            <input type="hidden" name="csrf" value="<random>">
+            <label>연결 코드 <input name="code" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+            <button type="submit">기기에 승인 요청</button></form>
+            <small>코드는 발급 후 3분간 유효합니다. AI 채팅창에 입력하지 마세요.</small></main></body></html>
+## open Claude flow [null] waiting
+same as open ChatGPT flow [null] waiting
+## open Claude flow [null] pending
+[Claude, false]
+## open Claude flow [null] approved
+same as open ChatGPT flow [null] approved
+## open Claude flow [null] redirect
+HTTP/1.1 302 Found
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: no-referrer
+Location: https://claude.ai/api/mcp/auth_callback?code=<random>&state=a%26b&iss=https%3A%2F%2Fexample.ts.net
+Content-Length: 0
+Content-Type: text/html; charset=UTF-8
+Connection: close
+## open Claude flow [null] token asks more
+same as open ChatGPT authorize []
+## open Claude flow [null] token
+same as open ChatGPT flow [null] token
+## open Claude flow [null] token reused
+same as open ChatGPT flow [null] token reused
+## open Claude flow [null] state
+[true, false, Claude]
+## open Claude flow [null] revoke
+same as open ChatGPT flow [null] revoke
+## open Claude flow [null] after
+same as open ChatGPT flow [null] after
+## open Claude flow [phone:read] wrong code
+same as open Claude flow [null] wrong code
+## open Claude flow [phone:read] waiting
+same as open ChatGPT flow [null] waiting
+## open Claude flow [phone:read] pending
+same as open Claude flow [null] pending
+## open Claude flow [phone:read] approved
+same as open ChatGPT flow [null] approved
+## open Claude flow [phone:read] redirect
+same as open Claude flow [null] redirect
+## open Claude flow [phone:read] token asks more
+same as open ChatGPT authorize []
+## open Claude flow [phone:read] token
+same as open ChatGPT flow [null] token
+## open Claude flow [phone:read] token reused
+same as open ChatGPT flow [null] token reused
+## open Claude flow [phone:read] state
+same as open Claude flow [null] state
+## open Claude flow [phone:read] revoke
+same as open ChatGPT flow [null] revoke
+## open Claude flow [phone:read] after
+same as open ChatGPT flow [null] after
+## open Claude flow [phone:request phone:read] wrong code
+HTTP/1.1 403 Forbidden
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: strict-origin
+Set-Cookie: __Host-coredoit=<random>; Path=/; Max-Age=360; Secure; HttpOnly; SameSite=Strict
+Content-Length: 1784
+Content-Type: text/html; charset=UTF-8
+Connection: close
+
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Coredoit Android Use</title><style>*{box-sizing:border-box}body{margin:0;background:#0d0f12;color:#f7f7f4;font:16px/1.6 system-ui,sans-serif;word-break:keep-all}main{max-width:440px;margin:8vh auto;padding:26px}h1{font-size:16px;color:#ffd400;margin:0 0 30px}h2{font-size:25px;line-height:1.3}p{color:#c9cfda}label{font-weight:600}input,button{width:100%;border-radius:12px;padding:14px;font:inherit}input{background:#191c22;color:white;border:1px solid #737984;font:26px monospace;letter-spacing:.3em;text-align:center;margin:8px 0 18px}button{font-weight:700;background:#ffd400;color:#101215;border:0}small{display:block;margin-top:18px;color:#acb3c2}a{color:#ffd400}</style></head><body><main>
+        <h1>Coredoit Android Use</h1>
+        <h2>Claude 연결</h2><p>선택한 앱 화면 읽기 및 동작 요청. 탐색 모드에서 허용된 스크롤 외에는 기기에서 개별 확인합니다.</p>
+            <p>직접 요청한 연결인지 확인하고 Coredoit 앱에서 발급한 6자리 코드를 입력하세요.</p><p role="alert">코드가 일치하지 않습니다. 남은 입력 기회는 4회입니다.</p>
+            <form method="post" action="/oauth/authorize">
+            <input type="hidden" name="csrf" value="<random>">
+            <label>연결 코드 <input name="code" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+            <button type="submit">기기에 승인 요청</button></form>
+            <small>코드는 발급 후 3분간 유효합니다. AI 채팅창에 입력하지 마세요.</small></main></body></html>
+## open Claude flow [phone:request phone:read] waiting
+same as open ChatGPT flow [null] waiting
+## open Claude flow [phone:request phone:read] pending
+[Claude · 화면 읽기 및 동작 요청 (매번 승인 필요), true]
+## open Claude flow [phone:request phone:read] approved
+same as open ChatGPT flow [null] approved
+## open Claude flow [phone:request phone:read] redirect
+same as open Claude flow [null] redirect
+## open Claude flow [phone:request phone:read] token asks more
+same as open ChatGPT authorize []
+## open Claude flow [phone:request phone:read] token
+same as open ChatGPT flow [phone:request phone:read] token
+## open Claude flow [phone:request phone:read] token reused
+same as open ChatGPT flow [null] token reused
+## open Claude flow [phone:request phone:read] state
+[true, true, Claude]
+## open Claude flow [phone:request phone:read] revoke
+same as open ChatGPT flow [null] revoke
+## open Claude flow [phone:request phone:read] after
+same as open ChatGPT flow [null] after
+## open named ChatGPT authorize [null]
+same as open ChatGPT authorize [null]
+## open named ChatGPT authorize []
+same as open ChatGPT authorize []
+## open named ChatGPT authorize [phone:read]
+same as open ChatGPT authorize [null]
+## open named ChatGPT authorize [phone:read phone:request]
+same as open ChatGPT authorize [phone:read phone:request]
+## open named ChatGPT authorize [phone:request phone:read]
+same as open ChatGPT authorize [phone:read phone:request]
+## open named ChatGPT authorize [phone:request]
+same as open ChatGPT authorize []
+## open named ChatGPT authorize [phone:read phone:read]
+same as open ChatGPT authorize []
+## open named ChatGPT authorize [phone:read  phone:request]
+same as open ChatGPT authorize []
+## open named ChatGPT authorize [ phone:read]
+same as open ChatGPT authorize []
+## open named ChatGPT authorize [phone:read phone:request phone:request]
+same as open ChatGPT authorize []
+## open named ChatGPT authorize [phone:write]
+same as open ChatGPT authorize []
+## open named ChatGPT authorize [phone:control]
+same as open ChatGPT authorize []
+## open named ChatGPT authorize [phone:read phone:control]
+same as open ChatGPT authorize []
+## open named ChatGPT authorize [phone:control phone:read]
+same as open ChatGPT authorize []
+## open named ChatGPT authorize [phone:read phone:request phone:control]
+same as open ChatGPT authorize []
+## open named ChatGPT authorize [phone:read offline_access]
+same as open ChatGPT authorize []
+## open named ChatGPT flow [null] wrong code
+same as open ChatGPT flow [null] wrong code
+## open named ChatGPT flow [null] waiting
+same as open ChatGPT flow [null] waiting
+## open named ChatGPT flow [null] pending
+same as open ChatGPT flow [null] pending
+## open named ChatGPT flow [null] approved
+same as open ChatGPT flow [null] approved
+## open named ChatGPT flow [null] redirect
+same as open ChatGPT flow [null] redirect
+## open named ChatGPT flow [null] token asks more
+same as open ChatGPT authorize []
+## open named ChatGPT flow [null] token
+same as open ChatGPT flow [null] token
+## open named ChatGPT flow [null] token reused
+same as open ChatGPT flow [null] token reused
+## open named ChatGPT flow [null] state
+same as open ChatGPT flow [null] state
+## open named ChatGPT flow [null] revoke
+same as open ChatGPT flow [null] revoke
+## open named ChatGPT flow [null] after
+same as open ChatGPT flow [null] after
+## open named ChatGPT flow [phone:read] wrong code
+same as open ChatGPT flow [null] wrong code
+## open named ChatGPT flow [phone:read] waiting
+same as open ChatGPT flow [null] waiting
+## open named ChatGPT flow [phone:read] pending
+same as open ChatGPT flow [null] pending
+## open named ChatGPT flow [phone:read] approved
+same as open ChatGPT flow [null] approved
+## open named ChatGPT flow [phone:read] redirect
+same as open ChatGPT flow [null] redirect
+## open named ChatGPT flow [phone:read] token asks more
+same as open ChatGPT authorize []
+## open named ChatGPT flow [phone:read] token
+same as open ChatGPT flow [null] token
+## open named ChatGPT flow [phone:read] token reused
+same as open ChatGPT flow [null] token reused
+## open named ChatGPT flow [phone:read] state
+same as open ChatGPT flow [null] state
+## open named ChatGPT flow [phone:read] revoke
+same as open ChatGPT flow [null] revoke
+## open named ChatGPT flow [phone:read] after
+same as open ChatGPT flow [null] after
+## open named ChatGPT flow [phone:request phone:read] wrong code
+same as open ChatGPT flow [phone:request phone:read] wrong code
+## open named ChatGPT flow [phone:request phone:read] waiting
+same as open ChatGPT flow [null] waiting
+## open named ChatGPT flow [phone:request phone:read] pending
+same as open ChatGPT flow [phone:request phone:read] pending
+## open named ChatGPT flow [phone:request phone:read] approved
+same as open ChatGPT flow [null] approved
+## open named ChatGPT flow [phone:request phone:read] redirect
+same as open ChatGPT flow [null] redirect
+## open named ChatGPT flow [phone:request phone:read] token asks more
+same as open ChatGPT authorize []
+## open named ChatGPT flow [phone:request phone:read] token
+same as open ChatGPT flow [phone:request phone:read] token
+## open named ChatGPT flow [phone:request phone:read] token reused
+same as open ChatGPT flow [null] token reused
+## open named ChatGPT flow [phone:request phone:read] state
+same as open ChatGPT flow [phone:request phone:read] state
+## open named ChatGPT flow [phone:request phone:read] revoke
+same as open ChatGPT flow [null] revoke
+## open named ChatGPT flow [phone:request phone:read] after
+same as open ChatGPT flow [null] after
+## open named Claude authorize [null]
+same as open Claude authorize [null]
+## open named Claude authorize []
+same as open ChatGPT authorize []
+## open named Claude authorize [phone:read]
+same as open Claude authorize [null]
+## open named Claude authorize [phone:read phone:request]
+same as open Claude authorize [phone:read phone:request]
+## open named Claude authorize [phone:request phone:read]
+same as open Claude authorize [phone:read phone:request]
+## open named Claude authorize [phone:request]
+same as open ChatGPT authorize []
+## open named Claude authorize [phone:read phone:read]
+same as open ChatGPT authorize []
+## open named Claude authorize [phone:read  phone:request]
+same as open ChatGPT authorize []
+## open named Claude authorize [ phone:read]
+same as open ChatGPT authorize []
+## open named Claude authorize [phone:read phone:request phone:request]
+same as open ChatGPT authorize []
+## open named Claude authorize [phone:write]
+same as open ChatGPT authorize []
+## open named Claude authorize [phone:control]
+same as open ChatGPT authorize []
+## open named Claude authorize [phone:read phone:control]
+same as open ChatGPT authorize []
+## open named Claude authorize [phone:control phone:read]
+same as open ChatGPT authorize []
+## open named Claude authorize [phone:read phone:request phone:control]
+same as open ChatGPT authorize []
+## open named Claude authorize [phone:read offline_access]
+same as open ChatGPT authorize []
+## open named Claude flow [null] wrong code
+same as open Claude flow [null] wrong code
+## open named Claude flow [null] waiting
+same as open ChatGPT flow [null] waiting
+## open named Claude flow [null] pending
+same as open Claude flow [null] pending
+## open named Claude flow [null] approved
+same as open ChatGPT flow [null] approved
+## open named Claude flow [null] redirect
+same as open Claude flow [null] redirect
+## open named Claude flow [null] token asks more
+same as open ChatGPT authorize []
+## open named Claude flow [null] token
+same as open ChatGPT flow [null] token
+## open named Claude flow [null] token reused
+same as open ChatGPT flow [null] token reused
+## open named Claude flow [null] state
+same as open Claude flow [null] state
+## open named Claude flow [null] revoke
+same as open ChatGPT flow [null] revoke
+## open named Claude flow [null] after
+same as open ChatGPT flow [null] after
+## open named Claude flow [phone:read] wrong code
+same as open Claude flow [null] wrong code
+## open named Claude flow [phone:read] waiting
+same as open ChatGPT flow [null] waiting
+## open named Claude flow [phone:read] pending
+same as open Claude flow [null] pending
+## open named Claude flow [phone:read] approved
+same as open ChatGPT flow [null] approved
+## open named Claude flow [phone:read] redirect
+same as open Claude flow [null] redirect
+## open named Claude flow [phone:read] token asks more
+same as open ChatGPT authorize []
+## open named Claude flow [phone:read] token
+same as open ChatGPT flow [null] token
+## open named Claude flow [phone:read] token reused
+same as open ChatGPT flow [null] token reused
+## open named Claude flow [phone:read] state
+same as open Claude flow [null] state
+## open named Claude flow [phone:read] revoke
+same as open ChatGPT flow [null] revoke
+## open named Claude flow [phone:read] after
+same as open ChatGPT flow [null] after
+## open named Claude flow [phone:request phone:read] wrong code
+same as open Claude flow [phone:request phone:read] wrong code
+## open named Claude flow [phone:request phone:read] waiting
+same as open ChatGPT flow [null] waiting
+## open named Claude flow [phone:request phone:read] pending
+same as open Claude flow [phone:request phone:read] pending
+## open named Claude flow [phone:request phone:read] approved
+same as open ChatGPT flow [null] approved
+## open named Claude flow [phone:request phone:read] redirect
+same as open Claude flow [null] redirect
+## open named Claude flow [phone:request phone:read] token asks more
+same as open ChatGPT authorize []
+## open named Claude flow [phone:request phone:read] token
+same as open ChatGPT flow [phone:request phone:read] token
+## open named Claude flow [phone:request phone:read] token reused
+same as open ChatGPT flow [null] token reused
+## open named Claude flow [phone:request phone:read] state
+same as open Claude flow [phone:request phone:read] state
+## open named Claude flow [phone:request phone:read] revoke
+same as open ChatGPT flow [null] revoke
+## open named Claude flow [phone:request phone:read] after
+same as open ChatGPT flow [null] after
+## open unknown authorize [null]
+HTTP/1.1 400 Bad Request
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: no-referrer
+Content-Length: 27
+Content-Type: application/json
+Connection: close
+
+{"error":"invalid_request"}
+## open unknown authorize []
+same as open ChatGPT authorize []
+## open unknown authorize [phone:read]
+same as open unknown authorize [null]
+## open unknown authorize [phone:read phone:request]
+same as open unknown authorize [null]
+## open unknown authorize [phone:request phone:read]
+same as open unknown authorize [null]
+## open unknown authorize [phone:request]
+same as open ChatGPT authorize []
+## open unknown authorize [phone:read phone:read]
+same as open ChatGPT authorize []
+## open unknown authorize [phone:read  phone:request]
+same as open ChatGPT authorize []
+## open unknown authorize [ phone:read]
+same as open ChatGPT authorize []
+## open unknown authorize [phone:read phone:request phone:request]
+same as open ChatGPT authorize []
+## open unknown authorize [phone:write]
+same as open ChatGPT authorize []
+## open unknown authorize [phone:control]
+same as open ChatGPT authorize []
+## open unknown authorize [phone:read phone:control]
+same as open ChatGPT authorize []
+## open unknown authorize [phone:control phone:read]
+same as open ChatGPT authorize []
+## open unknown authorize [phone:read phone:request phone:control]
+same as open ChatGPT authorize []
+## open unknown authorize [phone:read offline_access]
+same as open ChatGPT authorize []
+## open crossed authorize [null]
+same as open unknown authorize [null]
+## open crossed authorize []
+same as open unknown authorize [null]
+## open crossed authorize [phone:read]
+same as open unknown authorize [null]
+## open crossed authorize [phone:read phone:request]
+same as open unknown authorize [null]
+## open crossed authorize [phone:request phone:read]
+same as open unknown authorize [null]
+## open crossed authorize [phone:request]
+same as open unknown authorize [null]
+## open crossed authorize [phone:read phone:read]
+same as open unknown authorize [null]
+## open crossed authorize [phone:read  phone:request]
+same as open unknown authorize [null]
+## open crossed authorize [ phone:read]
+same as open unknown authorize [null]
+## open crossed authorize [phone:read phone:request phone:request]
+same as open unknown authorize [null]
+## open crossed authorize [phone:write]
+same as open unknown authorize [null]
+## open crossed authorize [phone:control]
+same as open unknown authorize [null]
+## open crossed authorize [phone:read phone:control]
+same as open unknown authorize [null]
+## open crossed authorize [phone:control phone:read]
+same as open unknown authorize [null]
+## open crossed authorize [phone:read phone:request phone:control]
+same as open unknown authorize [null]
+## open crossed authorize [phone:read offline_access]
+same as open unknown authorize [null]
+## read-only trial oauth-protected-resource
+HTTP/1.1 200 OK
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: no-referrer
+Content-Length: 164
+Content-Type: application/json
+Connection: close
+
+{"resource":"https://example.ts.net/mcp","authorization_servers":["https://example.ts.net"],"scopes_supported":["phone:read"],"bearer_methods_supported":["header"]}
+## read-only trial oauth-protected-resource/mcp
+same as read-only trial oauth-protected-resource
+## read-only trial oauth-authorization-server
+HTTP/1.1 200 OK
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: no-referrer
+Content-Length: 615
+Content-Type: application/json
+Connection: close
+
+{"issuer":"https://example.ts.net","authorization_response_iss_parameter_supported":true,"client_id_metadata_document_supported":true,"authorization_endpoint":"https://example.ts.net/oauth/authorize","token_endpoint":"https://example.ts.net/oauth/token","revocation_endpoint":"https://example.ts.net/oauth/revoke","revocation_endpoint_auth_methods_supported":["none"],"scopes_supported":["phone:read"],"response_types_supported":["code"],"response_modes_supported":["query"],"grant_types_supported":["authorization_code"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"]}
+## read-only trial openid-configuration
+same as open openid-configuration
+## read-only trial ChatGPT authorize [null]
+same as open ChatGPT authorize [null]
+## read-only trial ChatGPT authorize []
+same as open ChatGPT authorize []
+## read-only trial ChatGPT authorize [phone:read]
+same as open ChatGPT authorize [null]
+## read-only trial ChatGPT authorize [phone:read phone:request]
+same as open ChatGPT authorize []
+## read-only trial ChatGPT authorize [phone:request phone:read]
+same as open ChatGPT authorize []
+## read-only trial ChatGPT authorize [phone:request]
+same as open ChatGPT authorize []
+## read-only trial ChatGPT authorize [phone:read phone:read]
+same as open ChatGPT authorize []
+## read-only trial ChatGPT authorize [phone:read  phone:request]
+same as open ChatGPT authorize []
+## read-only trial ChatGPT authorize [ phone:read]
+same as open ChatGPT authorize []
+## read-only trial ChatGPT authorize [phone:read phone:request phone:request]
+same as open ChatGPT authorize []
+## read-only trial ChatGPT authorize [phone:write]
+same as open ChatGPT authorize []
+## read-only trial ChatGPT authorize [phone:control]
+same as open ChatGPT authorize []
+## read-only trial ChatGPT authorize [phone:read phone:control]
+same as open ChatGPT authorize []
+## read-only trial ChatGPT authorize [phone:control phone:read]
+same as open ChatGPT authorize []
+## read-only trial ChatGPT authorize [phone:read phone:request phone:control]
+same as open ChatGPT authorize []
+## read-only trial ChatGPT authorize [phone:read offline_access]
+same as open ChatGPT authorize []
+## read-only trial ChatGPT flow [null] wrong code
+same as open ChatGPT flow [null] wrong code
+## read-only trial ChatGPT flow [null] waiting
+same as open ChatGPT flow [null] waiting
+## read-only trial ChatGPT flow [null] pending
+same as open ChatGPT flow [null] pending
+## read-only trial ChatGPT flow [null] approved
+same as open ChatGPT flow [null] approved
+## read-only trial ChatGPT flow [null] redirect
+same as open ChatGPT flow [null] redirect
+## read-only trial ChatGPT flow [null] token asks more
+same as open ChatGPT authorize []
+## read-only trial ChatGPT flow [null] token
+same as open ChatGPT flow [null] token
+## read-only trial ChatGPT flow [null] token reused
+same as open ChatGPT flow [null] token reused
+## read-only trial ChatGPT flow [null] state
+same as open ChatGPT flow [null] state
+## read-only trial ChatGPT flow [null] revoke
+same as open ChatGPT flow [null] revoke
+## read-only trial ChatGPT flow [null] after
+same as open ChatGPT flow [null] after
+## read-only trial ChatGPT flow [phone:read] wrong code
+same as open ChatGPT flow [null] wrong code
+## read-only trial ChatGPT flow [phone:read] waiting
+same as open ChatGPT flow [null] waiting
+## read-only trial ChatGPT flow [phone:read] pending
+same as open ChatGPT flow [null] pending
+## read-only trial ChatGPT flow [phone:read] approved
+same as open ChatGPT flow [null] approved
+## read-only trial ChatGPT flow [phone:read] redirect
+same as open ChatGPT flow [null] redirect
+## read-only trial ChatGPT flow [phone:read] token asks more
+same as open ChatGPT authorize []
+## read-only trial ChatGPT flow [phone:read] token
+same as open ChatGPT flow [null] token
+## read-only trial ChatGPT flow [phone:read] token reused
+same as open ChatGPT flow [null] token reused
+## read-only trial ChatGPT flow [phone:read] state
+same as open ChatGPT flow [null] state
+## read-only trial ChatGPT flow [phone:read] revoke
+same as open ChatGPT flow [null] revoke
+## read-only trial ChatGPT flow [phone:read] after
+same as open ChatGPT flow [null] after
+## read-only trial Claude authorize [null]
+same as open unknown authorize [null]
+## read-only trial Claude authorize []
+same as open unknown authorize [null]
+## read-only trial Claude authorize [phone:read]
+same as open unknown authorize [null]
+## read-only trial Claude authorize [phone:read phone:request]
+same as open unknown authorize [null]
+## read-only trial Claude authorize [phone:request phone:read]
+same as open unknown authorize [null]
+## read-only trial Claude authorize [phone:request]
+same as open unknown authorize [null]
+## read-only trial Claude authorize [phone:read phone:read]
+same as open unknown authorize [null]
+## read-only trial Claude authorize [phone:read  phone:request]
+same as open unknown authorize [null]
+## read-only trial Claude authorize [ phone:read]
+same as open unknown authorize [null]
+## read-only trial Claude authorize [phone:read phone:request phone:request]
+same as open unknown authorize [null]
+## read-only trial Claude authorize [phone:write]
+same as open unknown authorize [null]
+## read-only trial Claude authorize [phone:control]
+same as open unknown authorize [null]
+## read-only trial Claude authorize [phone:read phone:control]
+same as open unknown authorize [null]
+## read-only trial Claude authorize [phone:control phone:read]
+same as open unknown authorize [null]
+## read-only trial Claude authorize [phone:read phone:request phone:control]
+same as open unknown authorize [null]
+## read-only trial Claude authorize [phone:read offline_access]
+same as open unknown authorize [null]
+## read-only trial named ChatGPT authorize [null]
+same as open ChatGPT authorize [null]
+## read-only trial named ChatGPT authorize []
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT authorize [phone:read]
+same as open ChatGPT authorize [null]
+## read-only trial named ChatGPT authorize [phone:read phone:request]
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT authorize [phone:request phone:read]
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT authorize [phone:request]
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT authorize [phone:read phone:read]
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT authorize [phone:read  phone:request]
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT authorize [ phone:read]
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT authorize [phone:read phone:request phone:request]
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT authorize [phone:write]
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT authorize [phone:control]
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT authorize [phone:read phone:control]
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT authorize [phone:control phone:read]
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT authorize [phone:read phone:request phone:control]
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT authorize [phone:read offline_access]
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT flow [null] wrong code
+same as open ChatGPT flow [null] wrong code
+## read-only trial named ChatGPT flow [null] waiting
+same as open ChatGPT flow [null] waiting
+## read-only trial named ChatGPT flow [null] pending
+same as open ChatGPT flow [null] pending
+## read-only trial named ChatGPT flow [null] approved
+same as open ChatGPT flow [null] approved
+## read-only trial named ChatGPT flow [null] redirect
+same as open ChatGPT flow [null] redirect
+## read-only trial named ChatGPT flow [null] token asks more
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT flow [null] token
+same as open ChatGPT flow [null] token
+## read-only trial named ChatGPT flow [null] token reused
+same as open ChatGPT flow [null] token reused
+## read-only trial named ChatGPT flow [null] state
+same as open ChatGPT flow [null] state
+## read-only trial named ChatGPT flow [null] revoke
+same as open ChatGPT flow [null] revoke
+## read-only trial named ChatGPT flow [null] after
+same as open ChatGPT flow [null] after
+## read-only trial named ChatGPT flow [phone:read] wrong code
+same as open ChatGPT flow [null] wrong code
+## read-only trial named ChatGPT flow [phone:read] waiting
+same as open ChatGPT flow [null] waiting
+## read-only trial named ChatGPT flow [phone:read] pending
+same as open ChatGPT flow [null] pending
+## read-only trial named ChatGPT flow [phone:read] approved
+same as open ChatGPT flow [null] approved
+## read-only trial named ChatGPT flow [phone:read] redirect
+same as open ChatGPT flow [null] redirect
+## read-only trial named ChatGPT flow [phone:read] token asks more
+same as open ChatGPT authorize []
+## read-only trial named ChatGPT flow [phone:read] token
+same as open ChatGPT flow [null] token
+## read-only trial named ChatGPT flow [phone:read] token reused
+same as open ChatGPT flow [null] token reused
+## read-only trial named ChatGPT flow [phone:read] state
+same as open ChatGPT flow [null] state
+## read-only trial named ChatGPT flow [phone:read] revoke
+same as open ChatGPT flow [null] revoke
+## read-only trial named ChatGPT flow [phone:read] after
+same as open ChatGPT flow [null] after
+## read-only trial named Claude authorize [null]
+same as open unknown authorize [null]
+## read-only trial named Claude authorize []
+same as open ChatGPT authorize []
+## read-only trial named Claude authorize [phone:read]
+same as open unknown authorize [null]
+## read-only trial named Claude authorize [phone:read phone:request]
+same as open ChatGPT authorize []
+## read-only trial named Claude authorize [phone:request phone:read]
+same as open ChatGPT authorize []
+## read-only trial named Claude authorize [phone:request]
+same as open ChatGPT authorize []
+## read-only trial named Claude authorize [phone:read phone:read]
+same as open ChatGPT authorize []
+## read-only trial named Claude authorize [phone:read  phone:request]
+same as open ChatGPT authorize []
+## read-only trial named Claude authorize [ phone:read]
+same as open ChatGPT authorize []
+## read-only trial named Claude authorize [phone:read phone:request phone:request]
+same as open ChatGPT authorize []
+## read-only trial named Claude authorize [phone:write]
+same as open ChatGPT authorize []
+## read-only trial named Claude authorize [phone:control]
+same as open ChatGPT authorize []
+## read-only trial named Claude authorize [phone:read phone:control]
+same as open ChatGPT authorize []
+## read-only trial named Claude authorize [phone:control phone:read]
+same as open ChatGPT authorize []
+## read-only trial named Claude authorize [phone:read phone:request phone:control]
+same as open ChatGPT authorize []
+## read-only trial named Claude authorize [phone:read offline_access]
+same as open ChatGPT authorize []
+## read-only trial unknown authorize [null]
+same as open unknown authorize [null]
+## read-only trial unknown authorize []
+same as open ChatGPT authorize []
+## read-only trial unknown authorize [phone:read]
+same as open unknown authorize [null]
+## read-only trial unknown authorize [phone:read phone:request]
+same as open ChatGPT authorize []
+## read-only trial unknown authorize [phone:request phone:read]
+same as open ChatGPT authorize []
+## read-only trial unknown authorize [phone:request]
+same as open ChatGPT authorize []
+## read-only trial unknown authorize [phone:read phone:read]
+same as open ChatGPT authorize []
+## read-only trial unknown authorize [phone:read  phone:request]
+same as open ChatGPT authorize []
+## read-only trial unknown authorize [ phone:read]
+same as open ChatGPT authorize []
+## read-only trial unknown authorize [phone:read phone:request phone:request]
+same as open ChatGPT authorize []
+## read-only trial unknown authorize [phone:write]
+same as open ChatGPT authorize []
+## read-only trial unknown authorize [phone:control]
+same as open ChatGPT authorize []
+## read-only trial unknown authorize [phone:read phone:control]
+same as open ChatGPT authorize []
+## read-only trial unknown authorize [phone:control phone:read]
+same as open ChatGPT authorize []
+## read-only trial unknown authorize [phone:read phone:request phone:control]
+same as open ChatGPT authorize []
+## read-only trial unknown authorize [phone:read offline_access]
+same as open ChatGPT authorize []
+## read-only trial crossed authorize [null]
+same as open unknown authorize [null]
+## read-only trial crossed authorize []
+same as open unknown authorize [null]
+## read-only trial crossed authorize [phone:read]
+same as open unknown authorize [null]
+## read-only trial crossed authorize [phone:read phone:request]
+same as open unknown authorize [null]
+## read-only trial crossed authorize [phone:request phone:read]
+same as open unknown authorize [null]
+## read-only trial crossed authorize [phone:request]
+same as open unknown authorize [null]
+## read-only trial crossed authorize [phone:read phone:read]
+same as open unknown authorize [null]
+## read-only trial crossed authorize [phone:read  phone:request]
+same as open unknown authorize [null]
+## read-only trial crossed authorize [ phone:read]
+same as open unknown authorize [null]
+## read-only trial crossed authorize [phone:read phone:request phone:request]
+same as open unknown authorize [null]
+## read-only trial crossed authorize [phone:write]
+same as open unknown authorize [null]
+## read-only trial crossed authorize [phone:control]
+same as open unknown authorize [null]
+## read-only trial crossed authorize [phone:read phone:control]
+same as open unknown authorize [null]
+## read-only trial crossed authorize [phone:control phone:read]
+same as open unknown authorize [null]
+## read-only trial crossed authorize [phone:read phone:request phone:control]
+same as open unknown authorize [null]
+## read-only trial crossed authorize [phone:read offline_access]
+same as open unknown authorize [null]
+## action trial oauth-protected-resource
+same as open oauth-protected-resource
+## action trial oauth-protected-resource/mcp
+same as open oauth-protected-resource
+## action trial oauth-authorization-server
+same as open oauth-authorization-server
+## action trial openid-configuration
+same as open openid-configuration
+## action trial ChatGPT authorize [null]
+same as open ChatGPT authorize [null]
+## action trial ChatGPT authorize []
+same as open ChatGPT authorize []
+## action trial ChatGPT authorize [phone:read]
+same as open ChatGPT authorize [null]
+## action trial ChatGPT authorize [phone:read phone:request]
+HTTP/1.1 200 OK
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: strict-origin
+Set-Cookie: __Host-coredoit=<random>; Path=/; Max-Age=360; Secure; HttpOnly; SameSite=Strict
+Content-Length: 1653
+Content-Type: text/html; charset=UTF-8
+Connection: close
+
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Coredoit Android Use</title><style>*{box-sizing:border-box}body{margin:0;background:#0d0f12;color:#f7f7f4;font:16px/1.6 system-ui,sans-serif;word-break:keep-all}main{max-width:440px;margin:8vh auto;padding:26px}h1{font-size:16px;color:#ffd400;margin:0 0 30px}h2{font-size:25px;line-height:1.3}p{color:#c9cfda}label{font-weight:600}input,button{width:100%;border-radius:12px;padding:14px;font:inherit}input{background:#191c22;color:white;border:1px solid #737984;font:26px monospace;letter-spacing:.3em;text-align:center;margin:8px 0 18px}button{font-weight:700;background:#ffd400;color:#101215;border:0}small{display:block;margin-top:18px;color:#acb3c2}a{color:#ffd400}</style></head><body><main>
+        <h1>Coredoit Android Use</h1>
+        <h2>ChatGPT 연결</h2><p>선택한 앱 화면 읽기 및 검색 입력·클릭 요청 (동작마다 기기 승인 필요)</p>
+            <p>직접 요청한 연결인지 확인하고 Coredoit 앱에서 발급한 6자리 코드를 입력하세요.</p>
+            <form method="post" action="/oauth/authorize">
+            <input type="hidden" name="csrf" value="<random>">
+            <label>연결 코드 <input name="code" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+            <button type="submit">기기에 승인 요청</button></form>
+            <small>코드는 발급 후 3분간 유효합니다. AI 채팅창에 입력하지 마세요.</small></main></body></html>
+## action trial ChatGPT authorize [phone:request phone:read]
+same as action trial ChatGPT authorize [phone:read phone:request]
+## action trial ChatGPT authorize [phone:request]
+same as open ChatGPT authorize []
+## action trial ChatGPT authorize [phone:read phone:read]
+same as open ChatGPT authorize []
+## action trial ChatGPT authorize [phone:read  phone:request]
+same as open ChatGPT authorize []
+## action trial ChatGPT authorize [ phone:read]
+same as open ChatGPT authorize []
+## action trial ChatGPT authorize [phone:read phone:request phone:request]
+same as open ChatGPT authorize []
+## action trial ChatGPT authorize [phone:write]
+same as open ChatGPT authorize []
+## action trial ChatGPT authorize [phone:control]
+same as open ChatGPT authorize []
+## action trial ChatGPT authorize [phone:read phone:control]
+same as open ChatGPT authorize []
+## action trial ChatGPT authorize [phone:control phone:read]
+same as open ChatGPT authorize []
+## action trial ChatGPT authorize [phone:read phone:request phone:control]
+same as open ChatGPT authorize []
+## action trial ChatGPT authorize [phone:read offline_access]
+same as open ChatGPT authorize []
+## action trial ChatGPT flow [null] wrong code
+same as open ChatGPT flow [null] wrong code
+## action trial ChatGPT flow [null] waiting
+same as open ChatGPT flow [null] waiting
+## action trial ChatGPT flow [null] pending
+same as open ChatGPT flow [null] pending
+## action trial ChatGPT flow [null] approved
+same as open ChatGPT flow [null] approved
+## action trial ChatGPT flow [null] redirect
+same as open ChatGPT flow [null] redirect
+## action trial ChatGPT flow [null] token asks more
+same as open ChatGPT authorize []
+## action trial ChatGPT flow [null] token
+same as open ChatGPT flow [null] token
+## action trial ChatGPT flow [null] token reused
+same as open ChatGPT flow [null] token reused
+## action trial ChatGPT flow [null] state
+same as open ChatGPT flow [null] state
+## action trial ChatGPT flow [null] revoke
+same as open ChatGPT flow [null] revoke
+## action trial ChatGPT flow [null] after
+same as open ChatGPT flow [null] after
+## action trial ChatGPT flow [phone:read] wrong code
+same as open ChatGPT flow [null] wrong code
+## action trial ChatGPT flow [phone:read] waiting
+same as open ChatGPT flow [null] waiting
+## action trial ChatGPT flow [phone:read] pending
+same as open ChatGPT flow [null] pending
+## action trial ChatGPT flow [phone:read] approved
+same as open ChatGPT flow [null] approved
+## action trial ChatGPT flow [phone:read] redirect
+same as open ChatGPT flow [null] redirect
+## action trial ChatGPT flow [phone:read] token asks more
+same as open ChatGPT authorize []
+## action trial ChatGPT flow [phone:read] token
+same as open ChatGPT flow [null] token
+## action trial ChatGPT flow [phone:read] token reused
+same as open ChatGPT flow [null] token reused
+## action trial ChatGPT flow [phone:read] state
+same as open ChatGPT flow [null] state
+## action trial ChatGPT flow [phone:read] revoke
+same as open ChatGPT flow [null] revoke
+## action trial ChatGPT flow [phone:read] after
+same as open ChatGPT flow [null] after
+## action trial ChatGPT flow [phone:request phone:read] wrong code
+HTTP/1.1 403 Forbidden
+Cache-Control: no-store
+Content-Security-Policy: default-src 'none'; style-src 'sha256-PL3hUNhu6c6P+ZyQYDDpd2MZh2JUKHXg0PgY3SJ+zhA='; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+Referrer-Policy: strict-origin
+Set-Cookie: __Host-coredoit=<random>; Path=/; Max-Age=360; Secure; HttpOnly; SameSite=Strict
+Content-Length: 1748
+Content-Type: text/html; charset=UTF-8
+Connection: close
+
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Coredoit Android Use</title><style>*{box-sizing:border-box}body{margin:0;background:#0d0f12;color:#f7f7f4;font:16px/1.6 system-ui,sans-serif;word-break:keep-all}main{max-width:440px;margin:8vh auto;padding:26px}h1{font-size:16px;color:#ffd400;margin:0 0 30px}h2{font-size:25px;line-height:1.3}p{color:#c9cfda}label{font-weight:600}input,button{width:100%;border-radius:12px;padding:14px;font:inherit}input{background:#191c22;color:white;border:1px solid #737984;font:26px monospace;letter-spacing:.3em;text-align:center;margin:8px 0 18px}button{font-weight:700;background:#ffd400;color:#101215;border:0}small{display:block;margin-top:18px;color:#acb3c2}a{color:#ffd400}</style></head><body><main>
+        <h1>Coredoit Android Use</h1>
+        <h2>ChatGPT 연결</h2><p>선택한 앱 화면 읽기 및 검색 입력·클릭 요청 (동작마다 기기 승인 필요)</p>
+            <p>직접 요청한 연결인지 확인하고 Coredoit 앱에서 발급한 6자리 코드를 입력하세요.</p><p role="alert">코드가 일치하지 않습니다. 남은 입력 기회는 4회입니다.</p>
+            <form method="post" action="/oauth/authorize">
+            <input type="hidden" name="csrf" value="<random>">
+            <label>연결 코드 <input name="code" autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+            <button type="submit">기기에 승인 요청</button></form>
+            <small>코드는 발급 후 3분간 유효합니다. AI 채팅창에 입력하지 마세요.</small></main></body></html>
+## action trial ChatGPT flow [phone:request phone:read] waiting
+same as open ChatGPT flow [null] waiting
+## action trial ChatGPT flow [phone:request phone:read] pending
+same as open ChatGPT flow [phone:request phone:read] pending
+## action trial ChatGPT flow [phone:request phone:read] approved
+same as open ChatGPT flow [null] approved
+## action trial ChatGPT flow [phone:request phone:read] redirect
+same as open ChatGPT flow [null] redirect
+## action trial ChatGPT flow [phone:request phone:read] token asks more
+same as open ChatGPT authorize []
+## action trial ChatGPT flow [phone:request phone:read] token
+same as open ChatGPT flow [phone:request phone:read] token
+## action trial ChatGPT flow [phone:request phone:read] token reused
+same as open ChatGPT flow [null] token reused
+## action trial ChatGPT flow [phone:request phone:read] state
+same as open ChatGPT flow [phone:request phone:read] state
+## action trial ChatGPT flow [phone:request phone:read] revoke
+same as open ChatGPT flow [null] revoke
+## action trial ChatGPT flow [phone:request phone:read] after
+same as open ChatGPT flow [null] after
+## action trial Claude authorize [null]
+same as open unknown authorize [null]
+## action trial Claude authorize []
+same as open unknown authorize [null]
+## action trial Claude authorize [phone:read]
+same as open unknown authorize [null]
+## action trial Claude authorize [phone:read phone:request]
+same as open unknown authorize [null]
+## action trial Claude authorize [phone:request phone:read]
+same as open unknown authorize [null]
+## action trial Claude authorize [phone:request]
+same as open unknown authorize [null]
+## action trial Claude authorize [phone:read phone:read]
+same as open unknown authorize [null]
+## action trial Claude authorize [phone:read  phone:request]
+same as open unknown authorize [null]
+## action trial Claude authorize [ phone:read]
+same as open unknown authorize [null]
+## action trial Claude authorize [phone:read phone:request phone:request]
+same as open unknown authorize [null]
+## action trial Claude authorize [phone:write]
+same as open unknown authorize [null]
+## action trial Claude authorize [phone:control]
+same as open unknown authorize [null]
+## action trial Claude authorize [phone:read phone:control]
+same as open unknown authorize [null]
+## action trial Claude authorize [phone:control phone:read]
+same as open unknown authorize [null]
+## action trial Claude authorize [phone:read phone:request phone:control]
+same as open unknown authorize [null]
+## action trial Claude authorize [phone:read offline_access]
+same as open unknown authorize [null]
+## action trial named ChatGPT authorize [null]
+same as open ChatGPT authorize [null]
+## action trial named ChatGPT authorize []
+same as open ChatGPT authorize []
+## action trial named ChatGPT authorize [phone:read]
+same as open ChatGPT authorize [null]
+## action trial named ChatGPT authorize [phone:read phone:request]
+same as action trial ChatGPT authorize [phone:read phone:request]
+## action trial named ChatGPT authorize [phone:request phone:read]
+same as action trial ChatGPT authorize [phone:read phone:request]
+## action trial named ChatGPT authorize [phone:request]
+same as open ChatGPT authorize []
+## action trial named ChatGPT authorize [phone:read phone:read]
+same as open ChatGPT authorize []
+## action trial named ChatGPT authorize [phone:read  phone:request]
+same as open ChatGPT authorize []
+## action trial named ChatGPT authorize [ phone:read]
+same as open ChatGPT authorize []
+## action trial named ChatGPT authorize [phone:read phone:request phone:request]
+same as open ChatGPT authorize []
+## action trial named ChatGPT authorize [phone:write]
+same as open ChatGPT authorize []
+## action trial named ChatGPT authorize [phone:control]
+same as open ChatGPT authorize []
+## action trial named ChatGPT authorize [phone:read phone:control]
+same as open ChatGPT authorize []
+## action trial named ChatGPT authorize [phone:control phone:read]
+same as open ChatGPT authorize []
+## action trial named ChatGPT authorize [phone:read phone:request phone:control]
+same as open ChatGPT authorize []
+## action trial named ChatGPT authorize [phone:read offline_access]
+same as open ChatGPT authorize []
+## action trial named ChatGPT flow [null] wrong code
+same as open ChatGPT flow [null] wrong code
+## action trial named ChatGPT flow [null] waiting
+same as open ChatGPT flow [null] waiting
+## action trial named ChatGPT flow [null] pending
+same as open ChatGPT flow [null] pending
+## action trial named ChatGPT flow [null] approved
+same as open ChatGPT flow [null] approved
+## action trial named ChatGPT flow [null] redirect
+same as open ChatGPT flow [null] redirect
+## action trial named ChatGPT flow [null] token asks more
+same as open ChatGPT authorize []
+## action trial named ChatGPT flow [null] token
+same as open ChatGPT flow [null] token
+## action trial named ChatGPT flow [null] token reused
+same as open ChatGPT flow [null] token reused
+## action trial named ChatGPT flow [null] state
+same as open ChatGPT flow [null] state
+## action trial named ChatGPT flow [null] revoke
+same as open ChatGPT flow [null] revoke
+## action trial named ChatGPT flow [null] after
+same as open ChatGPT flow [null] after
+## action trial named ChatGPT flow [phone:read] wrong code
+same as open ChatGPT flow [null] wrong code
+## action trial named ChatGPT flow [phone:read] waiting
+same as open ChatGPT flow [null] waiting
+## action trial named ChatGPT flow [phone:read] pending
+same as open ChatGPT flow [null] pending
+## action trial named ChatGPT flow [phone:read] approved
+same as open ChatGPT flow [null] approved
+## action trial named ChatGPT flow [phone:read] redirect
+same as open ChatGPT flow [null] redirect
+## action trial named ChatGPT flow [phone:read] token asks more
+same as open ChatGPT authorize []
+## action trial named ChatGPT flow [phone:read] token
+same as open ChatGPT flow [null] token
+## action trial named ChatGPT flow [phone:read] token reused
+same as open ChatGPT flow [null] token reused
+## action trial named ChatGPT flow [phone:read] state
+same as open ChatGPT flow [null] state
+## action trial named ChatGPT flow [phone:read] revoke
+same as open ChatGPT flow [null] revoke
+## action trial named ChatGPT flow [phone:read] after
+same as open ChatGPT flow [null] after
+## action trial named ChatGPT flow [phone:request phone:read] wrong code
+same as action trial ChatGPT flow [phone:request phone:read] wrong code
+## action trial named ChatGPT flow [phone:request phone:read] waiting
+same as open ChatGPT flow [null] waiting
+## action trial named ChatGPT flow [phone:request phone:read] pending
+same as open ChatGPT flow [phone:request phone:read] pending
+## action trial named ChatGPT flow [phone:request phone:read] approved
+same as open ChatGPT flow [null] approved
+## action trial named ChatGPT flow [phone:request phone:read] redirect
+same as open ChatGPT flow [null] redirect
+## action trial named ChatGPT flow [phone:request phone:read] token asks more
+same as open ChatGPT authorize []
+## action trial named ChatGPT flow [phone:request phone:read] token
+same as open ChatGPT flow [phone:request phone:read] token
+## action trial named ChatGPT flow [phone:request phone:read] token reused
+same as open ChatGPT flow [null] token reused
+## action trial named ChatGPT flow [phone:request phone:read] state
+same as open ChatGPT flow [phone:request phone:read] state
+## action trial named ChatGPT flow [phone:request phone:read] revoke
+same as open ChatGPT flow [null] revoke
+## action trial named ChatGPT flow [phone:request phone:read] after
+same as open ChatGPT flow [null] after
+## action trial named Claude authorize [null]
+same as open unknown authorize [null]
+## action trial named Claude authorize []
+same as open ChatGPT authorize []
+## action trial named Claude authorize [phone:read]
+same as open unknown authorize [null]
+## action trial named Claude authorize [phone:read phone:request]
+same as open unknown authorize [null]
+## action trial named Claude authorize [phone:request phone:read]
+same as open unknown authorize [null]
+## action trial named Claude authorize [phone:request]
+same as open ChatGPT authorize []
+## action trial named Claude authorize [phone:read phone:read]
+same as open ChatGPT authorize []
+## action trial named Claude authorize [phone:read  phone:request]
+same as open ChatGPT authorize []
+## action trial named Claude authorize [ phone:read]
+same as open ChatGPT authorize []
+## action trial named Claude authorize [phone:read phone:request phone:request]
+same as open ChatGPT authorize []
+## action trial named Claude authorize [phone:write]
+same as open ChatGPT authorize []
+## action trial named Claude authorize [phone:control]
+same as open ChatGPT authorize []
+## action trial named Claude authorize [phone:read phone:control]
+same as open ChatGPT authorize []
+## action trial named Claude authorize [phone:control phone:read]
+same as open ChatGPT authorize []
+## action trial named Claude authorize [phone:read phone:request phone:control]
+same as open ChatGPT authorize []
+## action trial named Claude authorize [phone:read offline_access]
+same as open ChatGPT authorize []
+## action trial unknown authorize [null]
+same as open unknown authorize [null]
+## action trial unknown authorize []
+same as open ChatGPT authorize []
+## action trial unknown authorize [phone:read]
+same as open unknown authorize [null]
+## action trial unknown authorize [phone:read phone:request]
+same as open unknown authorize [null]
+## action trial unknown authorize [phone:request phone:read]
+same as open unknown authorize [null]
+## action trial unknown authorize [phone:request]
+same as open ChatGPT authorize []
+## action trial unknown authorize [phone:read phone:read]
+same as open ChatGPT authorize []
+## action trial unknown authorize [phone:read  phone:request]
+same as open ChatGPT authorize []
+## action trial unknown authorize [ phone:read]
+same as open ChatGPT authorize []
+## action trial unknown authorize [phone:read phone:request phone:request]
+same as open ChatGPT authorize []
+## action trial unknown authorize [phone:write]
+same as open ChatGPT authorize []
+## action trial unknown authorize [phone:control]
+same as open ChatGPT authorize []
+## action trial unknown authorize [phone:read phone:control]
+same as open ChatGPT authorize []
+## action trial unknown authorize [phone:control phone:read]
+same as open ChatGPT authorize []
+## action trial unknown authorize [phone:read phone:request phone:control]
+same as open ChatGPT authorize []
+## action trial unknown authorize [phone:read offline_access]
+same as open ChatGPT authorize []
+## action trial crossed authorize [null]
+same as open unknown authorize [null]
+## action trial crossed authorize []
+same as open unknown authorize [null]
+## action trial crossed authorize [phone:read]
+same as open unknown authorize [null]
+## action trial crossed authorize [phone:read phone:request]
+same as open unknown authorize [null]
+## action trial crossed authorize [phone:request phone:read]
+same as open unknown authorize [null]
+## action trial crossed authorize [phone:request]
+same as open unknown authorize [null]
+## action trial crossed authorize [phone:read phone:read]
+same as open unknown authorize [null]
+## action trial crossed authorize [phone:read  phone:request]
+same as open unknown authorize [null]
+## action trial crossed authorize [ phone:read]
+same as open unknown authorize [null]
+## action trial crossed authorize [phone:read phone:request phone:request]
+same as open unknown authorize [null]
+## action trial crossed authorize [phone:write]
+same as open unknown authorize [null]
+## action trial crossed authorize [phone:control]
+same as open unknown authorize [null]
+## action trial crossed authorize [phone:read phone:control]
+same as open unknown authorize [null]
+## action trial crossed authorize [phone:control phone:read]
+same as open unknown authorize [null]
+## action trial crossed authorize [phone:read phone:request phone:control]
+same as open unknown authorize [null]
+## action trial crossed authorize [phone:read offline_access]
+same as open unknown authorize [null]

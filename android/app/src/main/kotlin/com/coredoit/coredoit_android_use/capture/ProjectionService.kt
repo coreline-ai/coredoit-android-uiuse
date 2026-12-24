@@ -48,7 +48,7 @@ class ProjectionService : Service() {
                 putExtra("epoch", epoch)
             }, PendingIntent.FLAG_IMMUTABLE)
             if (intent?.action == "stop:$epoch") {
-                runtime.stopIfCurrent(epoch)
+                runtime.stopIfCurrent(epoch, com.coredoit.coredoit_android_use.session.SessionEnd.Reason.USER)
                 stopSelf()
                 return START_NOT_STICKY
             }
